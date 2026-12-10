@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UNITY_VERSION: 6000.1.17f1
+
+jobs:
+  validate:
+    name: Validate packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate packages
+        run: python3 .github/scripts/validate_packages.py
+
+  unity-tests:
+    name: Unity tests
+    needs: validate
+    runs-on: ubuntu-latest
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for packages and license
+        id: check
+        run: |
+          if ! ls Packages/*/package.json >/dev/null 2>&1; then
+            echo "::notice::No packages yet, nothing to test."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$UNITY_LICENSE" ] || [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ]; then
+            echo "::error::Unity license secrets (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD) are not set."
+            exit 1
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate CI project
+        if: steps.check.outputs.run == 'true'
+        run: python3 .github/scripts/make_ci_project.py CIProject "$UNITY_VERSION"
+
+      - uses: actions/cache@v4
+        if: steps.check.outputs.run == 'true'
+        with:
+          path: CIProject/Library
+          key: Library-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/**/package.json') }}
+          restore-keys: Library-${{ env.UNITY_VERSION }}-
+
+      - name: Run tests
+        if: steps.check.outputs.run == 'true'
+        uses: game-ci/unity-test-runner@v4
+        with:
+          projectPath: CIProject
+          unityVersion: ${{ env.UNITY_VERSION }}
+          testMode: all
+          artifactsPath: artifacts
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.check.outputs.run == 'true'
+        with:
+          name: test-results
+          path: artifacts
