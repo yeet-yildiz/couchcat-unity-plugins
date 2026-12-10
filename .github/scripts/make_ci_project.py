@@ -33,6 +33,9 @@ def main() -> int:
     manifest = {"dependencies": deps, "testables": names}
     (packages_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    # Unity refuses to open a folder as a project without Assets/.
+    (project / "Assets").mkdir(parents=True, exist_ok=True)
+
     settings = project / "ProjectSettings"
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "ProjectVersion.txt").write_text(f"m_EditorVersion: {unity_version}\n", encoding="utf-8")
