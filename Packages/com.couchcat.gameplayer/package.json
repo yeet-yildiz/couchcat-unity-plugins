@@ -1,0 +1,10 @@
+{
+  "name": "com.couchcat.gameplayer",
+  "version": "0.1.0",
+  "displayName": "CouchCat GamePlayer",
+  "description": "Network-agnostic player abstraction (IGamePlayer) and player registry shared by CouchCat games.",
+  "unity": "6000.1",
+  "author": {
+    "name": "CouchCat"
+  }
+}
