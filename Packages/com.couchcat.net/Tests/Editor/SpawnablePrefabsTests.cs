@@ -14,8 +14,8 @@ namespace CouchCat.Net.Tests
         public void SetUp()
         {
             asset = ScriptableObject.CreateInstance<SpawnablePrefabs>();
-            listed = new GameObject("Listed");
-            other = new GameObject("Other");
+            listed = new GameObject("Listed", typeof(FakeNetObject));
+            other = new GameObject("Other", typeof(FakeNetObject));
         }
 
         [TearDown]
@@ -80,6 +80,23 @@ namespace CouchCat.Net.Tests
         {
             var problems = SpawnablePrefabs.FindProblems(new[] { listed, null, listed });
             CollectionAssert.AreEqual(new[] { "Entry 1 is empty.", "Entry 2 (Listed) is listed twice." }, problems);
+        }
+
+        [Test]
+        public void FindProblems_ReportsPrefabWithoutNetObject()
+        {
+            var plain = new GameObject("Plain");
+            try
+            {
+                var problems = SpawnablePrefabs.FindProblems(new[] { listed, plain });
+                CollectionAssert.AreEqual(
+                    new[] { "Entry 1 (Plain) has no INetObject component on its root, so it can't be spawned." },
+                    problems);
+            }
+            finally
+            {
+                Object.DestroyImmediate(plain);
+            }
         }
 
         [Test]

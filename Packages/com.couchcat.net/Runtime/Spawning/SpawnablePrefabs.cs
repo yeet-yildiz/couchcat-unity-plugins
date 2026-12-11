@@ -8,7 +8,11 @@ namespace CouchCat.Net
     /// The prefabs <see cref="ISpawner"/> may spawn. One shared asset per game, so every machine
     /// knows the same prefabs (the Mirror implementation registers all of them at startup).
     /// </summary>
-    /// <remarks>Empty and duplicate entries are ignored, and reported as warnings in the Inspector.</remarks>
+    /// <remarks>
+    /// Empty and duplicate entries are ignored. They, and prefabs without an <see cref="INetObject"/>
+    /// on their root (which <see cref="ISpawner.Spawn"/> would reject), are reported as warnings in
+    /// the Inspector.
+    /// </remarks>
     [CreateAssetMenu(menuName = "CouchCat/Net/Spawnable Prefabs", fileName = "SpawnablePrefabs")]
     public sealed class SpawnablePrefabs : ScriptableObject
     {
@@ -38,7 +42,10 @@ namespace CouchCat.Net
             return lookup.Contains(prefab);
         }
 
-        /// <summary>Messages for empty and duplicate entries, in list order. Empty when the list is clean.</summary>
+        /// <summary>
+        /// Messages for empty entries, duplicates, and prefabs without an <see cref="INetObject"/> on
+        /// their root, in list order. Empty when the list is clean.
+        /// </summary>
         internal static List<string> FindProblems(IReadOnlyList<GameObject> entries)
         {
             var problems = new List<string>();
@@ -48,6 +55,8 @@ namespace CouchCat.Net
                 var entry = entries[i];
                 if (entry == null) problems.Add($"Entry {i} is empty.");
                 else if (!seen.Add(entry)) problems.Add($"Entry {i} ({entry.name}) is listed twice.");
+                else if (!entry.TryGetComponent(out INetObject _))
+                    problems.Add($"Entry {i} ({entry.name}) has no INetObject component on its root, so it can't be spawned.");
             }
             return problems;
         }

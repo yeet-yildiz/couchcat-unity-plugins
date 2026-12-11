@@ -28,6 +28,13 @@ namespace CouchCat.Net
     /// Network writer. Methods are named per type (not overloaded) so a write and its read
     /// can't silently pick different types.
     /// </summary>
+    /// <remarks>
+    /// Non-finite values (NaN, infinity) are rejected by <see cref="WriteFloat"/>, <see cref="WriteDouble"/>,
+    /// the vector writes and <see cref="WriteQuaternion"/>: the Send call that is serializing logs an
+    /// error naming the intent or message type and sends nothing. The bug shows up on the machine
+    /// that produced the value, not as a silent drop everywhere else. To send "unbounded" or "none",
+    /// use a flag or a sentinel value instead of infinity.
+    /// </remarks>
     public interface INetWriter
     {
         void WriteBool(bool value);
@@ -64,9 +71,14 @@ namespace CouchCat.Net
     /// Every read throws <see cref="NetReadException"/> when the data is truncated, a length is
     /// over its limit, or a value is malformed. Malformed includes NaN and infinity in
     /// <see cref="ReadFloat"/>, <see cref="ReadDouble"/>, the vector reads and <see cref="ReadQuaternion"/>,
-    /// so those always return finite values. Nothing else is thrown for bad data. The pipeline
-    /// catches it and drops the message; on the authority it also disconnects the sender, since
-    /// a valid client never sends malformed data.
+    /// so those always return finite values (writers never produce them). Nothing else is thrown
+    /// for bad data. The pipeline catches it and drops the message:
+    /// <list type="bullet">
+    /// <item>On the authority, reading a client's intent: it also disconnects that client, since a
+    /// valid client never sends malformed data.</item>
+    /// <item>On a client, reading a message from the authority: it logs an error naming the message
+    /// type and stays connected. This points to a bug or a version mismatch, not an attack.</item>
+    /// </list>
     /// </remarks>
     public interface INetReader
     {

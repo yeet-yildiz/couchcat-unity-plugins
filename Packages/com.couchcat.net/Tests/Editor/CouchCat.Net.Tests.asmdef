@@ -3,6 +3,7 @@
     "rootNamespace": "CouchCat.Net.Tests",
     "references": [
         "CouchCat.Net",
+        "CouchCat.Net.TestSupport",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

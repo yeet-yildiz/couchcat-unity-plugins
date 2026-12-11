@@ -144,7 +144,7 @@ Mirror does the replication: `NetworkServer.Spawn` creates the object on every c
 | The host sets values after spawning, so clients get defaults | The `setup` callback runs before the network spawn, so replicated values go out with it. |
 | `Object.Destroy` on a networked object leaves ghosts | Always `Despawn`. The Mirror implementation logs an error otherwise. |
 | A GameObject reference is sent to another machine | Every spawned object is an `INetObject`. Refer to it by `NetObjectId`. |
-| The prefab has no `INetObject` component | `Spawn` returns null and logs an error, like the other rejections. |
+| The prefab has no `INetObject` component | Reported in the Inspector when it's added to `SpawnablePrefabs`. `Spawn` also returns null and logs an error. |
 
 The local spawner enforces the same rules. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
 
@@ -181,7 +181,8 @@ Mirror's code generator only covers assemblies that reference Mirror. Our intent
   - Strings and bytes only have bounded reads (`ReadString(max)`, `ReadBytes(max)`).
   - `ReadString(max)` counts characters (`string.Length`). The encoded size is checked before allocating.
   - Any truncated, oversized or malformed data throws `NetReadException`. Malformed includes NaN and infinity in float, vector and quaternion reads, so a client can't inject them into positions or physics.
-  - The pipeline drops the message, and on the authority also disconnects the sender.
+  - The pipeline drops the message. On the authority, it also disconnects the client. On a client, a message from the authority that fails to read is logged as an error (a bug or version mismatch), and the client stays connected.
+- **Writers refuse non-finite values.** The Send call logs an error naming the type and sends nothing, so a NaN bug on the host shows up on the host instead of as silent drops on every client. To send "unbounded", use a flag or sentinel.
 - **Mirror:** `INetWriter`/`INetReader` wrap `NetworkWriter`/`NetworkReader`. One wrapper message carries a stable type id and the payload. The type id is a hash of the full type name, checked for collisions at startup.
 - **Local:** never serializes, because the struct is passed directly.
 - Intents and messages can't be `readonly struct`, because `Deserialize` writes into them.
