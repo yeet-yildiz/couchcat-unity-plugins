@@ -2,7 +2,7 @@
     "name": "CouchCat.SplitScreen.Tests",
     "rootNamespace": "CouchCat.SplitScreen.Tests",
     "references": [
-        "CouchCat.GamePlayer",
+        "CouchCat.Net",
         "CouchCat.SplitScreen",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
