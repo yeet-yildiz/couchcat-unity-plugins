@@ -12,7 +12,8 @@ Status: planning. Nothing here is implemented yet.
 | --- | --- |
 | Repo | `yeet-yildiz/couchcat-unity-plugins`, public |
 | Repo layout | One repo, one UPM package per plugin under `Packages/`, each installable by its own git URL |
-| Starting packages | `com.couchcat.gameplayer`, then `com.couchcat.splitscreen` (built on `IGamePlayer`). Input, Interaction and Mirror come later |
+| Starting packages | `com.couchcat.net`: every network-agnostic interface plus the local implementation ([docs/NETWORK-INTERFACES.md](docs/NETWORK-INTERFACES.md)). `com.couchcat.net.mirror`: the Mirror implementation, reusable across games. Then `com.couchcat.splitscreen` (built on `ILocalPlayerRegistry`). Input and Interaction come later |
+| Net rollout | Three PRs: interfaces, then local (fake) implementation, then Mirror implementation |
 | Workflow | `main` is protected. All work goes through issues and PRs, with CI required to pass |
 | Test project | `Sandbox/` is a local Unity project, git-ignored, never pushed. CI generates its own throwaway project |
 | GamePlayer | Designed fresh for new games. The `bjm` GamePlayer is reference only (too game-specific to extract) |

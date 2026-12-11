@@ -1,0 +1,14 @@
+{
+  "name": "com.couchcat.net",
+  "version": "0.1.0",
+  "displayName": "CouchCat Net",
+  "description": "Network-agnostic interfaces for players, local players, authority, intents, messages, replicated state, spawning, scenes, time and sync. Gameplay code uses these instead of Mirror.",
+  "unity": "6000.1",
+  "author": {
+    "name": "CouchCat"
+  },
+  "dependencies": {
+    "com.unity.modules.animation": "1.0.0",
+    "com.unity.modules.ui": "1.0.0"
+  }
+}
