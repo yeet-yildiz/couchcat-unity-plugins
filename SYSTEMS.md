@@ -1,8 +1,8 @@
-# CouchCat Framework: Systems Plan
+# CouchCat Unity Plugins: Systems Plan
 
-Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding input, players, interaction and networking from scratch.
+Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding networking, players, split screen, input and interaction from scratch.
 
-Status: planning. Nothing here is implemented yet.
+Status: `com.couchcat.net` interfaces are in review. Nothing is implemented yet.
 
 ---
 
@@ -12,16 +12,16 @@ Status: planning. Nothing here is implemented yet.
 | --- | --- |
 | Repo | `yeet-yildiz/couchcat-unity-plugins`, public |
 | Repo layout | One repo, one UPM package per plugin under `Packages/`, each installable by its own git URL |
-| Starting packages | `com.couchcat.net`: every network-agnostic interface plus the local implementation ([docs/NETWORK-INTERFACES.md](docs/NETWORK-INTERFACES.md)). `com.couchcat.net.mirror`: the Mirror implementation, reusable across games. Then `com.couchcat.splitscreen` (built on `ILocalPlayerRegistry`). Input and Interaction come later |
+| Network seam | Gameplay only talks to the interfaces in `com.couchcat.net`. The local implementation (same package) and the Mirror implementation (`com.couchcat.net.mirror`) are interchangeable, and both are reusable across games |
 | Net rollout | Three PRs: interfaces, then local (fake) implementation, then Mirror implementation |
+| Players | `IGamePlayer` is designed fresh for new games, in `com.couchcat.net`. The `bjm` GamePlayer is reference only (too game-specific to extract) |
+| Local players | Up to 4 per machine, each with a *local player index* (not "seat", which is a table seat in bjm). "Is this player at my screen?" is answered by the local player registry, never by a flag on the player |
+| `gameplayer` package | Removed: its contents moved to `com.couchcat.net` |
+| Local multiplayer | Every game supports couch play. Split screen for every local player, in local play and online |
+| Input | Gamepad support from day one. Keyboard and mouse is just another device |
+| Interaction | Interface-based, with look methods (`OnLookEnter`, `OnLookExit`) and interactions that run on the authority through intents |
 | Workflow | `main` is protected. All work goes through issues and PRs, with CI required to pass |
 | Test project | `Sandbox/` is a local Unity project, git-ignored, never pushed. CI generates its own throwaway project |
-| GamePlayer | Designed fresh for new games. The `bjm` GamePlayer is reference only (too game-specific to extract) |
-| Network seam | Abstraction layer (option A): gameplay talks to interfaces, Mirror is one implementation, local is another |
-| Local multiplayer | Every game supports local couch play. Split screen when playing locally |
-| Input | Gamepad support from day one. Keyboard and mouse is just another device |
-| Interaction | Interface-based, with look methods (`OnLookEnter`, `OnLookExit`, `OnInteract`) |
-| Players | `IGamePlayer` interface extracted from the existing GamePlayer. Mirror and local versions both implement it |
 
 ---
 
@@ -30,23 +30,25 @@ Status: planning. Nothing here is implemented yet.
 ```
 couchcat-unity-plugins/
   Packages/
-    com.couchcat.gameplayer/    package.json, Runtime/ (asmdef), Tests/, README
-    com.couchcat.splitscreen/   package.json, Runtime/ (asmdef → gameplayer), Tests/, README
-    (later) com.couchcat.input, com.couchcat.interaction, com.couchcat.net.mirror
+    com.couchcat.net/           network-agnostic interfaces (+ local implementation next)
+    com.couchcat.splitscreen/   depends on net
+    (next) com.couchcat.net.mirror
+    (later) com.couchcat.input, com.couchcat.interaction
+  docs/NETWORK-INTERFACES.md    design and rationale for com.couchcat.net
   Sandbox/                      local Unity 6000.1.17f1 project, git-ignored
-  .github/workflows/            CI
+  .github/                      CI workflow and scripts
   SYSTEMS.md
 ```
 
-Each plugin has its own asmdef so dependencies stay explicit. No plugin except `net.mirror` may reference Mirror. Packages installed from git are read-only, so `.meta` files must be committed.
+Each plugin has its own asmdef so dependencies stay explicit. No plugin except `net.mirror` may reference Mirror (CI checks this). Packages installed from git are read-only, so `.meta` files must be committed.
 
 ### Installing in a game
 
-`Packages/manifest.json`, pinned to a tag. Unity can't pull git dependencies automatically, so list every plugin a game needs, including dependencies:
+`Packages/manifest.json`, pinned to a release tag (no release yet: use `#main` until the first one). Unity can't pull git dependencies automatically, so list every plugin a game needs, including dependencies:
 
 ```json
-"com.couchcat.gameplayer": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.gameplayer#v0.1.0",
-"com.couchcat.splitscreen": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.splitscreen#v0.1.0"
+"com.couchcat.net": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.net#<tag>",
+"com.couchcat.splitscreen": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.splitscreen#<tag>"
 ```
 
 ### Developing plugins alongside a game
@@ -54,7 +56,7 @@ Each plugin has its own asmdef so dependencies stay explicit. No plugin except `
 Git-installed packages are read-only (`Library/PackageCache`). While changing a plugin, point the game (or `Sandbox/`) at the local path, then switch back to a tag once it's stable:
 
 ```json
-"com.couchcat.gameplayer": "file:../couchcat-unity-plugins/Packages/com.couchcat.gameplayer"
+"com.couchcat.net": "file:../couchcat-unity-plugins/Packages/com.couchcat.net"
 ```
 
 ### Mirror dependency
@@ -65,40 +67,19 @@ In Blackjack Mayhem, Mirror is copied into `Assets/Mirror` rather than installed
 
 ## Systems
 
-### 1. Players (`core/Players`)
+### 1. Networking and players (`com.couchcat.net`)
 
-Gameplay code only ever references `IGamePlayer`, never a concrete player class.
+Everything gameplay needs from "the network", Mirror-free: players, local players, authority, intents (replace `[Command]`), messages (replace `[ClientRpc]`/`[TargetRpc]`), replicated state (replaces `[SyncVar]`), spawning, scenes, time, serialization, and transform/animation sync.
 
-- `MirrorGamePlayer` (in `net.mirror`): the existing GamePlayer, adapted to implement the interface.
-- `LocalGamePlayer` (in `core`): same interface, no networking.
+Full design, Mirror mapping and open questions: [docs/NETWORK-INTERFACES.md](docs/NETWORK-INTERFACES.md). The exact contract is the XML docs in the package.
 
-The interface members fall into three groups:
+### 2. Split screen (`com.couchcat.splitscreen`)
 
-| Kind | Examples | Mirror version | Local version |
-| --- | --- | --- | --- |
-| State reads | health, held items, team | SyncVar-backed getters | plain fields |
-| Requests | interact, drop, use item | `[Command]` that runs the shared host-side handler | calls the same handler directly |
-| Local-only | camera, input, look raycast | kept out of the interface, or behind a "has local input" check | same |
+Lays out one viewport per local player (1 to 4) from `IReadOnlyLocalPlayerRegistry`, and routes each player's HUD and prompts to their own viewport. It doesn't care whether the session is local or online: online, only the players at this screen are local players.
 
-Rule: no Mirror concepts (`isLocalPlayer`, `netId`, `NetworkConnection`) in the interface.
+Bonus: local multiplayer support also enables Steam Remote Play Together, so friends can play online without our netcode.
 
-**Blocked on:** the current GamePlayer file and its main callers. The actual `IGamePlayer` is extracted from them, not guessed.
-
-### 2. Intents (`core/Players` interface, implementations in both packages)
-
-Requests from a player to the authority go through one seam:
-
-```csharp
-public interface IIntentSink {
-    void Send(IGamePlayer from, IIntent intent); // Interact, Drop, UseItem...
-}
-// LocalIntentSink  (core):        calls the host-side handler directly
-// MirrorIntentSink (net.mirror):  [Command] to host, host runs the same handler
-```
-
-Both paths run the same handler, so game logic exists exactly once.
-
-### 3. Input (`core/Input`)
+### 3. Input (`com.couchcat.input`, later; sketch)
 
 Built on Unity's Input System. One action map, devices paired per local player through `InputUser`. Gameplay reads an interface, never devices:
 
@@ -111,33 +92,26 @@ public interface IPlayerActions {
 }
 ```
 
-Includes join and leave for local players ("press Start to join") and assigning devices to players.
+Includes join and leave for local players ("press Start to join"), which adds and removes local players in the local player registry, and assigning devices to them.
 
-### 4. Interaction (`core/Interaction`)
+### 4. Interaction (`com.couchcat.interaction`, later; sketch)
 
 ```csharp
 public interface IInteractable {
-    bool CanInteract(in InteractContext ctx);
-    string GetPrompt(in InteractContext ctx);   // "Pick up", "Open"
-    void OnLookEnter(IGamePlayer player);        // local visuals only
-    void OnLookExit(IGamePlayer player);         // local visuals only
-    void OnInteract(in InteractContext ctx);     // runs on authority
+    bool CanInteract(IGamePlayer player);
+    string GetPrompt(IGamePlayer player);   // "Pick up", "Open"
+    void OnLookEnter(ILocalPlayer looker);   // local visuals only
+    void OnLookExit(ILocalPlayer looker);    // local visuals only
 }
 ```
 
 Each local player has an `Interactor` that:
-1. Raycasts from that player's camera.
+1. Raycasts from that local player's camera.
 2. Tracks the current look target and fires `OnLookEnter` / `OnLookExit`.
-3. Listens to `IPlayerActions.Interact` and sends an interact intent through `IIntentSink`.
+3. On `IPlayerActions.Interact`, sends an `Interact` intent (with the target's `NetObjectId`) through `IIntentSink`. The authority's intent handler validates it and runs the interaction.
 4. Feeds `GetPrompt` and `ActiveDevice` to the prompt UI so it shows the right button.
 
-Looking is local. Effects run on the host.
-
-### 5. Split screen (`core/SplitScreen`)
-
-Creates and lays out one camera per local player (1 to 4), and routes each player's UI and prompts to their own viewport. Only active in local play.
-
-Bonus: local multiplayer support also enables Steam Remote Play Together, so friends can play online without our netcode.
+Looking is local. Effects run on the authority.
 
 ---
 
@@ -146,8 +120,9 @@ Bonus: local multiplayer support also enables Steam Remote Play Together, so fri
 - [x] Package namespace: `com.couchcat.*`
 - [x] GitHub org and repo name: `yeet-yildiz/couchcat-unity-plugins`
 - [x] How Mirror is installed in Blackjack Mayhem: copied into `Assets/Mirror`
-- [ ] Which members `IGamePlayer` has (designed fresh, see the GamePlayer issue)
-- [ ] Versioning: tag per release (`v0.1.0`) for all packages together, or separately?
+- [x] Which members `IGamePlayer` has: see `com.couchcat.net`
+- [ ] Versioning: one tag per release for all packages together (`v0.1.0`), or separate tags per package?
+- [ ] Networking open questions: see [docs/NETWORK-INTERFACES.md](docs/NETWORK-INTERFACES.md#open-questions)
 
 ---
 

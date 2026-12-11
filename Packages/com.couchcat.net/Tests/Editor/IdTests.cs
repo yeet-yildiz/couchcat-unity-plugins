@@ -44,15 +44,16 @@ namespace CouchCat.Net.Tests
             var a = new PlayerId(1);
             var b = new PlayerId(2);
             var map = new Dictionary<PlayerId, int> { [a] = 10, [b] = 20 };
-            EqualityComparer<PlayerId>.Default.Equals(a, b); // warm up static comparer
-
-            Assert.That(() =>
+            TestDelegate code = () =>
             {
                 _ = a == b;
                 _ = a.Equals(b);
                 _ = EqualityComparer<PlayerId>.Default.Equals(a, b);
                 map.TryGetValue(b, out _);
-            }, Is.Not.AllocatingGCMemory());
+            };
+            code(); // warm up: first calls can JIT or initialise statics
+
+            Assert.That(code, Is.Not.AllocatingGCMemory());
         }
     }
 
@@ -80,9 +81,20 @@ namespace CouchCat.Net.Tests
         }
 
         [Test]
-        public void LargeValues_HashWithoutOverflowError()
+        public void ToString_IsReadable()
         {
-            Assert.DoesNotThrow(() => new NetObjectId(uint.MaxValue).GetHashCode());
+            Assert.AreEqual("NetObject#12", new NetObjectId(12).ToString());
+            Assert.AreEqual("NetObject#None", NetObjectId.None.ToString());
+        }
+
+        // GetHashCode uses an explicit unchecked cast, so it can't throw even when a project
+        // compiles with -checked+. A checked { } block here wouldn't test that: checked is
+        // lexical and doesn't reach into GetHashCode. So assert the wrapped value instead.
+        [Test]
+        public void HashCode_WrapsValuesAboveIntMax()
+        {
+            Assert.AreEqual(-1, new NetObjectId(uint.MaxValue).GetHashCode());
+            Assert.AreEqual(int.MinValue, new NetObjectId(0x8000_0000u).GetHashCode());
         }
 
         [Test]
@@ -91,14 +103,15 @@ namespace CouchCat.Net.Tests
             var a = new NetObjectId(1);
             var b = new NetObjectId(2);
             var map = new Dictionary<NetObjectId, int> { [a] = 10, [b] = 20 };
-            EqualityComparer<NetObjectId>.Default.Equals(a, b);
-
-            Assert.That(() =>
+            TestDelegate code = () =>
             {
                 _ = a == b;
                 _ = a.Equals(b);
                 map.TryGetValue(b, out _);
-            }, Is.Not.AllocatingGCMemory());
+            };
+            code();
+
+            Assert.That(code, Is.Not.AllocatingGCMemory());
         }
     }
 }

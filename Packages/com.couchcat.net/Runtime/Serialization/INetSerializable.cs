@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace CouchCat.Net
@@ -6,9 +7,16 @@ namespace CouchCat.Net
     /// Writes and reads an intent or message for sending over the network.
     /// </summary>
     /// <remarks>
-    /// Needed because Mirror's code generation only covers assemblies that reference Mirror.
-    /// <see cref="Deserialize"/> must read exactly what <see cref="Serialize"/> wrote, in the same order.
-    /// The local implementation never calls these.
+    /// <para>Needed because Mirror's code generation only covers assemblies that reference Mirror.
+    /// The local implementation never calls these.</para>
+    /// <para><see cref="Deserialize"/> must read exactly what <see cref="Serialize"/> wrote, in
+    /// the same order. Because it writes into the struct, intents and messages can't be
+    /// <c>readonly struct</c>.</para>
+    /// <para>On the authority, <see cref="Deserialize"/> reads untrusted client data. Always use
+    /// the bounded reads (<see cref="INetReader.ReadString"/>, <see cref="INetReader.ReadBytes"/>)
+    /// with a limit that fits the field, and validate values in the handler.</para>
+    /// <para>Not covered by a dedicated method: enums (write them as their underlying integer
+    /// type and cast back) and lists (write a count, then each item, and bound the count on read).</para>
     /// </remarks>
     public interface INetSerializable
     {
@@ -24,14 +32,27 @@ namespace CouchCat.Net
     {
         void WriteBool(bool value);
         void WriteByte(byte value);
+        void WriteSByte(sbyte value);
+        void WriteShort(short value);
+        void WriteUShort(ushort value);
         void WriteInt(int value);
         void WriteUInt(uint value);
         void WriteLong(long value);
+        void WriteULong(ulong value);
         void WriteFloat(float value);
         void WriteDouble(double value);
+
+        /// <summary>Null is allowed and reads back as null.</summary>
         void WriteString(string value);
+
+        /// <summary>Length-prefixed. A default (empty) segment reads back as an empty array.</summary>
+        void WriteBytes(ArraySegment<byte> value);
+
+        void WriteGuid(Guid value);
         void WriteVector2(Vector2 value);
         void WriteVector3(Vector3 value);
+        void WriteVector2Int(Vector2Int value);
+        void WriteVector3Int(Vector3Int value);
         void WriteQuaternion(Quaternion value);
         void WriteColor32(Color32 value);
         void WritePlayerId(PlayerId value);
@@ -39,21 +60,47 @@ namespace CouchCat.Net
     }
 
     /// <summary>Network reader. Mirrors <see cref="INetWriter"/>.</summary>
+    /// <remarks>
+    /// Every read throws <see cref="NetReadException"/> when the data is truncated, a length is
+    /// over its limit, or a value is malformed. Nothing else is thrown for bad data. The pipeline
+    /// catches it and drops the message; on the authority it also disconnects the sender, since
+    /// a valid client never sends malformed data.
+    /// </remarks>
     public interface INetReader
     {
         bool ReadBool();
         byte ReadByte();
+        sbyte ReadSByte();
+        short ReadShort();
+        ushort ReadUShort();
         int ReadInt();
         uint ReadUInt();
         long ReadLong();
+        ulong ReadULong();
         float ReadFloat();
         double ReadDouble();
-        string ReadString();
+
+        /// <summary>Returns null if null was written. Throws <see cref="NetReadException"/> if longer than <paramref name="maxLength"/> characters.</summary>
+        string ReadString(int maxLength);
+
+        /// <summary>Throws <see cref="NetReadException"/> if longer than <paramref name="maxLength"/> bytes.</summary>
+        byte[] ReadBytes(int maxLength);
+
+        Guid ReadGuid();
         Vector2 ReadVector2();
         Vector3 ReadVector3();
+        Vector2Int ReadVector2Int();
+        Vector3Int ReadVector3Int();
         Quaternion ReadQuaternion();
         Color32 ReadColor32();
         PlayerId ReadPlayerId();
         NetObjectId ReadNetObjectId();
+    }
+
+    /// <summary>Thrown by <see cref="INetReader"/> on truncated, oversized or malformed data.</summary>
+    public sealed class NetReadException : Exception
+    {
+        public NetReadException(string message) : base(message) { }
+        public NetReadException(string message, Exception inner) : base(message, inner) { }
     }
 }

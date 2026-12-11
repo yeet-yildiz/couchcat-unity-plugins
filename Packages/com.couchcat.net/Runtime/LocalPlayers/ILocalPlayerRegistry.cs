@@ -6,11 +6,12 @@ namespace CouchCat.Net
     /// <summary>
     /// The players at this screen, each with a local player index (0 to <see cref="MaxLocalPlayers"/> - 1).
     /// Replaces Mirror's <c>isLocalPlayer</c> checks and <c>NetworkClient.localPlayer</c>.
+    /// This is what gameplay code and other plugins (split screen, input) get.
     /// </summary>
     /// <remarks>
     /// Same term as Unity's <c>PlayerInput.playerIndex</c>. Not called "seat", which means a table seat in bjm.
     /// </remarks>
-    public interface ILocalPlayerRegistry
+    public interface IReadOnlyLocalPlayerRegistry
     {
         /// <summary>The most local players at once (4).</summary>
         int MaxLocalPlayers { get; }
@@ -21,21 +22,14 @@ namespace CouchCat.Net
         /// </summary>
         IReadOnlyList<ILocalPlayer> LocalPlayers { get; }
 
-        /// <summary>Raised after a local player was added, with its local index.</summary>
+        /// <summary>
+        /// Raised after a local player was added, with its local index. Not replayed: read
+        /// <see cref="LocalPlayers"/> for local players that already exist.
+        /// </summary>
         event Action<ILocalPlayer, int> LocalPlayerAdded;
 
-        /// <summary>Raised after a local player was removed, with the index it had.</summary>
+        /// <summary>Raised after a local player was removed, with the index it had. Drop references to it here.</summary>
         event Action<ILocalPlayer, int> LocalPlayerRemoved;
-
-        /// <summary>
-        /// Called by the implementation when a player starts being played at this screen.
-        /// Gives it the lowest free local index. Returns false, and changes nothing, when all
-        /// indices are taken or the player is already added.
-        /// </summary>
-        bool TryAdd(ILocalPlayer player, out int localIndex);
-
-        /// <summary>Frees the player's index. Returns false if it was not added.</summary>
-        bool Remove(ILocalPlayer player);
 
         /// <summary>The local index of a local player. Does not allocate.</summary>
         bool TryGetLocalIndex(ILocalPlayer player, out int localIndex);
@@ -45,5 +39,22 @@ namespace CouchCat.Net
 
         /// <summary>True if <paramref name="player"/> is played at this screen. Does not allocate.</summary>
         bool IsLocal(IGamePlayer player);
+    }
+
+    /// <summary>
+    /// The writable registry, for local player implementations only. Hand gameplay code the
+    /// <see cref="IReadOnlyLocalPlayerRegistry"/>.
+    /// </summary>
+    public interface ILocalPlayerRegistry : IReadOnlyLocalPlayerRegistry
+    {
+        /// <summary>
+        /// Called when a player starts being played at this screen. Gives it the lowest free local
+        /// index. Returns false, and changes nothing, when all indices are taken or the player is
+        /// already added.
+        /// </summary>
+        bool TryAdd(ILocalPlayer player, out int localIndex);
+
+        /// <summary>Frees the player's index, before it is destroyed. Returns false if it was not added.</summary>
+        bool Remove(ILocalPlayer player);
     }
 }

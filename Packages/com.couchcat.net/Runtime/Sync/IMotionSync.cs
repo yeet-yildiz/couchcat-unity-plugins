@@ -15,7 +15,10 @@ namespace CouchCat.Net
         /// </summary>
         bool HasMovementAuthority { get; }
 
-        /// <summary>Moves the object instantly on every machine, without interpolating (respawn, portals).</summary>
+        /// <summary>
+        /// Moves the object instantly on every machine, without interpolating (respawn, portals).
+        /// Requires <see cref="HasMovementAuthority"/>: otherwise it logs an error and does nothing.
+        /// </summary>
         void Teleport(Vector3 position, Quaternion rotation);
     }
 }

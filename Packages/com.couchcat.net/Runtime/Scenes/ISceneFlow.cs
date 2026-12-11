@@ -7,7 +7,13 @@ namespace CouchCat.Net
     /// </summary>
     public interface ISceneFlow
     {
-        /// <summary>Authority only. Every machine loads <paramref name="sceneName"/>.</summary>
+        /// <summary>
+        /// The scene every machine is in or loading. Read it when you start, because
+        /// <see cref="SceneLoaded"/> is not replayed. Players who join later load this scene.
+        /// </summary>
+        string CurrentScene { get; }
+
+        /// <summary>Authority only: on other machines it logs an error and does nothing. Every machine loads <paramref name="sceneName"/>.</summary>
         void LoadScene(string sceneName);
 
         /// <summary>Raised on every machine when a scene change begins.</summary>

@@ -2,7 +2,7 @@
     "name": "CouchCat.SplitScreen",
     "rootNamespace": "CouchCat.SplitScreen",
     "references": [
-        "CouchCat.GamePlayer"
+        "CouchCat.Net"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

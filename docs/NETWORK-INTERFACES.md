@@ -1,14 +1,12 @@
-# Network-agnostic interfaces: everything we need
+# Network-agnostic interfaces: design
 
-Covers everything gameplay code needs from "the network", so it never touches Mirror directly.
+Why `com.couchcat.net` looks the way it does, and what the local and Mirror implementations must do.
 
-**Source of truth:** the code in `Packages/com.couchcat.net`. The signatures below are summaries; XML docs in the code carry the exact rules.
+**Signatures and exact rules live in the code.** This doc links to each file instead of repeating signatures, so the two can't drift apart. If they disagree, the XML docs in the code win.
 
-- **Interfaces:** live in the Mirror-free package `com.couchcat.net`.
-- **Local implementation:** in the same package. It is the single-machine, couch-play version.
-- **Mirror implementation:** in `com.couchcat.net.mirror`. It is reusable across games and is the only place that references Mirror.
-
-Each section lists the Mirror concept it replaces, the proposed interface, what each implementation does, and when we need it.
+- **Interfaces:** `com.couchcat.net`, Mirror-free.
+- **Local implementation:** same package. Single machine, couch play. Next PR.
+- **Mirror implementation:** `com.couchcat.net.mirror`, reusable across games, the only place that references Mirror. PR after that.
 
 ---
 
@@ -17,420 +15,194 @@ Each section lists the Mirror concept it replaces, the proposed interface, what 
 | Mirror | Ours | Section |
 | --- | --- | --- |
 | player object, `netId` | `IGamePlayer`, `PlayerId` | 1 |
-| `isLocalPlayer`, `NetworkClient.localPlayer` | `ILocalPlayer`, `ILocalPlayerRegistry` | 2 |
+| `isLocalPlayer`, `NetworkClient.localPlayer` | `ILocalPlayer`, local player registry | 2 |
 | `isServer`, `isClient`, `NetworkServer.active` | `IGameSession` | 3 |
-| `isOwned`, authority, non-player `NetworkIdentity` | `INetObject` | 4 |
-| `[Command]` | `IIntentSink` (client → host) | 5 |
-| `[ClientRpc]`, `[TargetRpc]` | `IMessageBus` (host → clients) | 6 |
-| `[SyncVar]` + hook, `SyncList` | `INetVar<T>`, `Changed` events | 7 |
+| `isOwned`, non-player `NetworkIdentity` | `INetObject` | 4 |
+| `[Command]` | intents | 5 |
+| `[ClientRpc]`, `[TargetRpc]` | `IMessageBus` | 6 |
+| `[SyncVar]` + hook, `SyncList` | `INetVar<T>`, `INetList<T>` | 7 |
 | `NetworkServer.Spawn` / `Destroy` | `ISpawner` | 8 |
 | `ServerChangeScene` | `ISceneFlow` | 9 |
-| `StartHost` / `StartClient` / connect and disconnect callbacks | `IGameSession` lifecycle | 10 |
+| `StartHost` / `StartClient` / disconnect callbacks | `IGameSession` lifecycle | 10 |
 | `NetworkTime.time` | `IGameClock` | 11 |
 | Weaver readers/writers | `INetSerializable` | 12 |
-| `NetworkTransform`, `NetworkAnimator` | components stay; `IMotionSync`, `IAnimatorSync` cover triggers, authority and teleport | 13 |
+| `NetworkTransform`, `NetworkAnimator` | components stay; `IMotionSync`, `IAnimatorSync` | 13 |
 
 ---
 
-## 1. Players: `IGamePlayer`, `IPlayerRegistry` (now, GamePlayer issue)
+## Rules that apply everywhere
 
-```csharp
-public readonly struct PlayerId : IEquatable<PlayerId> { public int Value { get; } }
+- **Authority only** means: on any other machine the call logs an error and does nothing. Every implementation enforces it, including the local one, so a mistake shows up in couch play rather than first appearing online.
+- **Read-only vs writable registries.** Gameplay gets `IReadOnly…Registry`. Only implementations add and remove entries, so a HUD script can't remove a player by accident.
+- **Lifetime.** A reference to a player, local player or networked object is valid from its Added event to its Removed event. Implementations remove themselves *before* being destroyed. A destroyed MonoBehaviour held through an interface isn't `== null` (Unity's fake-null only works on the concrete type), so it must never be reachable. Where a reference would outlive its target, the API uses an id instead (`INetObject.OwnerId`, the spawner's `owner`).
+- **Late subscribers.** Added, Spawned and SceneLoaded events aren't replayed. Every registry exposes its current contents, and scenes expose `CurrentScene`.
+- **No boxing.** Value types implement `IEquatable<T>`. Intents and messages go through generic APIs with a struct constraint and `in` parameters. `IReadOnlyList` properties say to iterate with `for`. Tests assert zero allocations.
 
-public interface IGamePlayer
-{
-    PlayerId Id { get; }
-    string DisplayName { get; }
-    event Action<IGamePlayer> Changed;   // any replicated field changed (name, team...)
-}
+---
 
-public interface IPlayerRegistry
-{
-    IReadOnlyList<IGamePlayer> Players { get; }   // iterate with for, not foreach
-    event Action<IGamePlayer> PlayerAdded;
-    event Action<IGamePlayer> PlayerRemoved;
-    bool TryGet(PlayerId id, out IGamePlayer player);
-    bool TryAdd(IGamePlayer player);      // called by the implementation; false on None or duplicate id
-    bool Remove(IGamePlayer player);
-}
-```
+## 1. Players: [`IGamePlayer`](../Packages/com.couchcat.net/Runtime/Players/IGamePlayer.cs), [`PlayerId`](../Packages/com.couchcat.net/Runtime/Players/PlayerId.cs), [registries](../Packages/com.couchcat.net/Runtime/Players/IPlayerRegistry.cs)
+
+A player's identity and state, with no local or network concepts. Exists on every machine.
 
 | | Local | Mirror |
 | --- | --- | --- |
-| `Id` | counter | assigned by the server, kept identical on all machines (a SyncVar set in `OnStartServer`, or derived from `netId`) |
+| `Id` | counter starting at 1 | assigned by the server, identical everywhere (SyncVar set in `OnStartServer`, or derived from `netId`) |
 | `DisplayName` / `Changed` | field + event | SyncVar with a hook that raises `Changed` |
 | `TryAdd` | `OnEnable` | `OnStartClient` (every machine adds every player) |
 | `Remove` | `OnDisable` | `OnStopClient` |
 
-**Rule:** the registry never generates ids. It only rejects duplicates. If each machine numbered players itself, the numbers wouldn't match online.
+**The registry never assigns ids.** If each machine numbered players itself, the numbers wouldn't match online.
 
----
+## 2. Local players: [`ILocalPlayer`](../Packages/com.couchcat.net/Runtime/LocalPlayers/ILocalPlayer.cs), [registries](../Packages/com.couchcat.net/Runtime/LocalPlayers/ILocalPlayerRegistry.cs)
 
-## 2. Local players: `ILocalPlayer`, `ILocalPlayerRegistry` (now, GamePlayer issue)
+The local player's GameObject, which Mirror calls `isLocalPlayer`, but up to 4 per machine. Each one has a **local player index**, Unity's term (`PlayerInput.playerIndex`). It isn't called a "seat", because that means a table seat in bjm.
 
-**Naming:** each local player gets a **local player index** (0–3), the same term Unity uses (`PlayerInput.playerIndex`, `splitScreenIndex`). We avoid "seat", because in bjm a seat is a chair at the table.
-
-The local player's GameObject: what Mirror calls `isLocalPlayer`, but up to 4 per machine.
-
-```csharp
-public interface ILocalPlayer
-{
-    GameObject GameObject { get; }
-    Camera Camera { get; }
-    Canvas Hud { get; }                    // optional
-    IGamePlayer Player { get; }
-    event Action<ILocalPlayer> ViewChanged;  // camera or HUD swapped (respawn, spectate)
-}
-
-public interface ILocalPlayerRegistry
-{
-    int MaxLocalPlayers { get; }           // 4
-    IReadOnlyList<ILocalPlayer> LocalPlayers { get; }   // iterate with for, not foreach
-    event Action<ILocalPlayer, int> LocalPlayerAdded;   // (player, local index)
-    event Action<ILocalPlayer, int> LocalPlayerRemoved;
-    bool TryAdd(ILocalPlayer player, out int localIndex);  // lowest free index; false when full
-    void Remove(ILocalPlayer player);
-    bool TryGetLocalIndex(ILocalPlayer player, out int localIndex);
-    bool TryGetLocalPlayer(IGamePlayer player, out ILocalPlayer local);
-    bool IsLocal(IGamePlayer player);
-}
-```
+"Local" isn't a flag on `IGamePlayer`: it's a property of the machine. With 2 players on PC A and 1 on PC B, there are 3 `IGamePlayer`s everywhere, but different local players on each PC.
 
 | | Local | Mirror |
 | --- | --- | --- |
-| add | `LocalPlayer` component, on enable | `OnStartLocalPlayer` (first couch player), `OnStartAuthority` (extra couch players) |
+| add | `LocalPlayer` component, on enable | `OnStartLocalPlayer` (first couch player), `OnStartAuthority` (extra couch players; Mirror allows one local player per connection) |
 | remove | on disable | `OnStopLocalPlayer` / `OnStopAuthority` / `OnStopClient` |
 
-Replaces `isLocalPlayer`:
-- "Is this player mine?" becomes `IsLocal` / `TryGetLocalPlayer`.
-- "Only run for me" becomes components enabled on `LocalPlayerAdded`.
-- "Find the local player" becomes `LocalPlayers`.
+How `isLocalPlayer` checks are replaced:
+- **"Is this player mine?"** Use `IsLocal` or `TryGetLocalPlayer`.
+- **"Only run for me"** (camera, input, look raycasts). Put those components on the player, disabled, and enable them on `LocalPlayerAdded`. Then no script checks a flag in `Update`.
+- **"Find the local player."** Use `LocalPlayers`, or hand per-player UI its own local player when it's created.
 
----
-
-## 3. Session and authority: `IGameSession` (with Interaction)
-
-"Am I the one who decides?" without asking Mirror.
-
-```csharp
-public interface IGameSession
-{
-    bool IsAuthority { get; }    // runs game rules (host / server)
-    bool IsNetworked { get; }    // false in pure couch play
-    bool IsActive { get; }       // a game session is running
-}
-```
+## 3. Authority: [`IGameSession`](../Packages/com.couchcat.net/Runtime/Session/IGameSession.cs)
 
 | | Local | Mirror |
 | --- | --- | --- |
-| `IsAuthority` | `true` | `NetworkServer.active` |
-| `IsNetworked` | `false` | `true` |
+| `IsAuthority` | `true` while active | `NetworkServer.active` |
+| `IsNetworked` | `false` | `true` while active |
 
-**Rule:** gameplay checks `IsAuthority`, never `isServer`.
+Gameplay checks `IsAuthority`, never `isServer`.
 
----
+## 4. Networked objects: [`INetObject`, registries](../Packages/com.couchcat.net/Runtime/Objects/INetObject.cs), [`NetObjectId`](../Packages/com.couchcat.net/Runtime/Objects/NetObjectId.cs)
 
-## 4. Non-player networked objects: `INetObject` (with Interaction)
-
-Doors, items and pickups are networked but aren't players.
-
-```csharp
-public readonly struct NetObjectId : IEquatable<NetObjectId> { public uint Value { get; } }
-
-public interface INetObject
-{
-    NetObjectId Id { get; }          // same on all machines
-    GameObject GameObject { get; }
-    IGamePlayer Owner { get; }       // null = owned by the authority
-    bool IsOwnedLocally { get; }     // Mirror isOwned
-    event Action<INetObject> OwnerChanged;
-}
-
-public interface INetObjectRegistry
-{
-    bool TryGet(NetObjectId id, out INetObject obj);
-}
-```
+Doors, items and pickups: networked, but not players. Intents and messages refer to them by `NetObjectId`, never GameObject.
 
 | | Local | Mirror |
 | --- | --- | --- |
-| `Id` | counter | `netId` |
-| `Owner` | field | `connectionToClient` mapped to the player |
-| `IsOwnedLocally` | owner is a local player here | `isOwned` |
+| `Id` | counter starting at 1 | `netId` |
+| `OwnerId` | field | the player played through `connectionToClient` |
+| `IsOwnedLocally` | owner is a local player | `isOwned` |
 
-Needed so that intents and messages can refer to objects ("interact with door #12") without Mirror types.
+## 5. Client → host: [intents](../Packages/com.couchcat.net/Runtime/Messaging/Intents.cs) (replace `[Command]`)
 
----
+Game logic lives in one handler per intent type, which runs on the authority. Both paths (local and Mirror) run that same handler.
 
-## 5. Client → host requests: `IIntentSink` (replaces `[Command]`) (with Interaction)
-
-```csharp
-public interface IIntent { }   // marker; intents are structs
-
-public interface IIntentSink
-{
-    void Send<T>(IGamePlayer from, in T intent) where T : struct, IIntent, INetSerializable;
-}
-
-public delegate void IntentHandler<T>(IGamePlayer from, in T intent) where T : struct, IIntent, INetSerializable;
-
-public interface IIntentHandlers   // authority side; exactly one handler per intent type
-{
-    void Register<T>(IntentHandler<T> handler) where T : struct, IIntent, INetSerializable;   // throws if one exists
-    bool Unregister<T>(IntentHandler<T> handler) where T : struct, IIntent, INetSerializable;
-}
-```
+**Sender validation.** One connection can carry up to 4 local players, so the sender can't be derived from the connection. Instead:
+1. The client sends the sending player's `PlayerId` along with the intent.
+2. The authority checks that the id belongs to a player played through that connection.
+3. If it doesn't, the intent is dropped and logged.
 
 | | Local | Mirror |
 | --- | --- | --- |
-| `Send` | calls the handler directly (or queues it, see open questions) | serialize, then a `NetworkMessage` to the server, then dispatch to the handler |
-| sender | given | **the server overrides `from` with the connection's player**, so clients can't impersonate |
+| `Send` | queued; the handler runs later, never inside `Send` | serialize, send a `NetworkMessage` with the `PlayerId` to the server, validate, then dispatch |
 
-Generic `Send<T>` with a struct constraint means intents are never boxed.
+Running handlers later even in local play is deliberate (it was open question 2). Code that only works because the handler ran synchronously would break online, so that bug shows up in couch play first.
 
-**Rule:** game logic lives in the handler and exists once. Both paths run it.
+## 6. Host → clients: [`IMessageBus`](../Packages/com.couchcat.net/Runtime/Messaging/Messages.cs) (replaces `[ClientRpc]` / `[TargetRpc]`)
 
----
+Real `[ClientRpc]`/`[Command]` methods only work inside a Mirror `NetworkBehaviour`, so they can't appear in a Mirror-free interface. Mirror's `NetworkMessage` system can carry generic payloads from one place in the adapter, so we use that instead.
 
-## 6. Host → clients calls: `IMessageBus` (replaces `[ClientRpc]` / `[TargetRpc]`) (with Interaction)
-
-Effects, sounds and UI events that the host tells clients about.
-
-```csharp
-public interface IMessage { }
-
-public interface IMessageBus
-{
-    // authority side
-    void SendToAll<T>(in T msg) where T : struct, IMessage, INetSerializable;
-    void SendTo<T>(IGamePlayer target, in T msg) where T : struct, IMessage, INetSerializable;   // TargetRpc
-    void SendToAllExcept<T>(IGamePlayer except, in T msg) where T : struct, IMessage, INetSerializable;
-
-    // every machine
-    void Subscribe<T>(MessageHandler<T> handler) where T : struct, IMessage, INetSerializable;   // MessageHandler<T>(in T message)
-    bool Unsubscribe<T>(MessageHandler<T> handler) where T : struct, IMessage, INetSerializable;
-}
-```
+- **`SendTo(target, …)`** passes `target` to the handler. When several local players share a machine, each handler can tell who the message is for. Broadcasts pass `null`.
+- **Delivery:** reliable and in order. Handlers never run inside a Send call. Messages aren't replayed to late joiners: anything they need must be replicated state.
 
 | | Local | Mirror |
 | --- | --- | --- |
-| `SendToAll` | invoke subscribers | `NetworkServer.SendToAll` with a wrapper message |
-| `SendTo` | invoke subscribers (everyone is on this machine) | `conn.Send` to that player's connection |
-| host also receives? | yes | yes: the host is a client too |
+| `SendToAll` | queue for subscribers | `NetworkServer.SendToAll` with a wrapper message |
+| `SendTo` | queue for subscribers, with target | `conn.Send` to the target's connection, with the target's `PlayerId` |
+| host receives its own messages | yes | yes (the host is also a client) |
 
-**Why messages and not real RPCs:** `[ClientRpc]` and `[Command]` only work inside a `NetworkBehaviour` with Mirror's code generation, so they can't appear in a Mirror-free interface. Mirror's `NetworkMessage` system can carry generic payloads from one place in the adapter.
+## 7. Replicated state: [`INetVar<T>`, `INetList<T>`](../Packages/com.couchcat.net/Runtime/State/NetVars.cs) (replace `[SyncVar]` / `SyncList`)
 
-**Several local players on one target machine:** `SendTo(player)` reaches the machine. Subscribers check `TryGetLocalPlayer` to find which local player the message is for.
+Late joiners get current values without change events, so read the value when you start.
 
----
+The Mirror implementation has two options (open question 1):
+- **(a) Real `[SyncVar]`s per adapter class,** exposed as `IReadOnlyNetVar<T>`. Simple and uses Mirror's tested code, but every replicated field needs Mirror code.
+- **(b) A generic net-var over the message bus.** Fully reusable, but it reinvents SyncVar, including late-join state.
 
-## 7. Replicated state: `INetVar<T>` (replaces `[SyncVar]`) (later; players use `Changed` for now)
+The interface is the same for both, so this can be decided in the Mirror PR.
 
-```csharp
-public interface IReadOnlyNetVar<T>
-{
-    T Value { get; }
-    event Action<T, T> Changed;   // (old, new)
-}
+## 8. Spawning: [`ISpawner`](../Packages/com.couchcat.net/Runtime/Spawning/ISpawner.cs), [`SpawnablePrefabs`](../Packages/com.couchcat.net/Runtime/Spawning/SpawnablePrefabs.cs)
 
-public interface INetVar<T> : IReadOnlyNetVar<T>
-{
-    void Set(T value);            // authority only; ignored or throws on clients
-}
-```
-
-- **Local:** a field and an event.
-- **Mirror:** two options.
-  - (a) Each adapter class declares real `[SyncVar]`s and exposes them as `IReadOnlyNetVar<T>`. Simple, but every replicated field needs Mirror code.
-  - (b) A generic net-variable that sends changes through the message bus. Fully reusable, but it reinvents SyncVar, so we'd need to handle late joiners and the initial state ourselves.
-- Also lists and dictionaries (`SyncList`, `SyncDictionary`), as `IReadOnlyNetList<T>` (events Added, Removed, Replaced, Cleared) and `INetList<T>` (authority-only Add, Insert, RemoveAt, Set, Clear). Same two options. A dictionary version waits until a game needs one.
-
-**Open question:** (a) or (b). (a) is faster to ship and uses Mirror's tested code. (b) is what makes game-specific state reusable without per-game Mirror code.
-
----
-
-## 8. Spawning: `ISpawner` (with the first gameplay that spawns things)
-
-```csharp
-public interface ISpawner
-{
-    GameObject Spawn(GameObject prefab, Vector3 pos, Quaternion rot,
-                     IGamePlayer owner = null, Action<GameObject> setup = null); // authority only
-    void Despawn(GameObject obj);                                                // authority only
-    event Action<GameObject> Spawned;     // every machine, once
-    event Action<GameObject> Despawned;
-}
-
-[CreateAssetMenu] public class SpawnablePrefabs : ScriptableObject { public List<GameObject> Prefabs; }
-```
-
-| | Local | Mirror |
-| --- | --- | --- |
-| `Spawn` | `Instantiate`, then `setup` | `Instantiate`, then `setup`, then `NetworkServer.Spawn(obj, ownerConn)` |
-| prefab registration | checks the prefab is in `SpawnablePrefabs` | registers every `SpawnablePrefabs` entry with Mirror at startup, on host and clients |
-| player prefabs | spawned on join | Mirror spawns them on connect, then the adapter registers them (section 1) |
-
-**How syncing is ensured.** Mirror does the replication: `NetworkServer.Spawn` creates the object on every client, including late joiners. Our job is to make it impossible to bypass and to make setup mistakes fail loudly:
+Mirror does the replication: `NetworkServer.Spawn` creates the object on every client, including late joiners. Our job is to make it impossible to bypass, and to make setup mistakes fail loudly:
 
 | How it breaks | Guard |
 | --- | --- |
-| A client spawns something, so it exists only on that machine | `Spawn`/`Despawn` only work on the authority. Elsewhere they log an error and do nothing. A client sends an intent ("drop item"), and the host spawns. |
-| The prefab isn't registered, so clients can't create it | One shared `SpawnablePrefabs` asset. The adapter registers it everywhere, and `Spawn` rejects prefabs not on the list. |
-| The prefab has no `NetworkIdentity` | An editor check on the `SpawnablePrefabs` list, plus a runtime error when spawning with Mirror. |
-| The host sets up the object after spawning, so clients get defaults | Use the `setup` callback, which runs **before** the network spawn, so SyncVar values go out with the spawn message. Plain (non-synced) fields set there still won't reach clients; documented. |
-| `Object.Destroy` on a networked object leaves ghosts on clients | The rule is to always use `Despawn`. The Mirror adapter logs an error when a spawned object is destroyed any other way. |
-| A message refers to a spawned object by GameObject, which means nothing on another machine | Refer to it by `NetObjectId` (section 4). Spawned objects implement `INetObject`. |
-| Clients never hear about new objects | `Spawned`/`Despawned` fire on every machine, raised from the object's client start and stop callbacks. The host fires them once, not twice. |
+| A client spawns something, so it exists only there | Authority only. Clients send an intent and the host spawns. |
+| The prefab isn't registered, so clients can't create it | One shared `SpawnablePrefabs` asset, registered with Mirror on every machine at startup. `Spawn` rejects unlisted prefabs. Empty and duplicate entries are ignored and reported in the Inspector. |
+| The prefab has no `NetworkIdentity` | An editor check on the list, plus a runtime error when spawning with Mirror. |
+| The host sets values after spawning, so clients get defaults | The `setup` callback runs before the network spawn, so replicated values go out with it. |
+| `Object.Destroy` on a networked object leaves ghosts | Always `Despawn`. The Mirror implementation logs an error otherwise. |
+| A GameObject reference is sent to another machine | Every spawned object is an `INetObject`. Refer to it by `NetObjectId`. |
 
-**The local spawner enforces the same rules** (authority only, listed prefabs only, `setup` callback). Mistakes then show up in couch play, before anyone plays online.
+The local spawner enforces the same rules. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
 
-**Test:** a PlayMode test runs a Mirror host and client in one process. It spawns on the host and asserts the object appears on the client with its `setup` values. Runs in CI.
-
----
-
-## 9. Scene flow: `ISceneFlow` (later, with the game-flow state machine)
-
-```csharp
-public interface ISceneFlow
-{
-    void LoadScene(string sceneName);                  // authority only; all machines follow
-    event Action<string> SceneLoadStarted;
-    event Action<string> SceneLoaded;                  // safe to spawn / start
-}
-```
+## 9. Scenes: [`ISceneFlow`](../Packages/com.couchcat.net/Runtime/Scenes/ISceneFlow.cs)
 
 - **Local:** `SceneManager.LoadSceneAsync`.
 - **Mirror:** `NetworkManager.ServerChangeScene`, plus the client scene callbacks.
 
----
+## 10. Session lifecycle: [`IGameSession`](../Packages/com.couchcat.net/Runtime/Session/IGameSession.cs)
 
-## 10. Session lifecycle and connections (later, with lobby / Steam)
+Every start ends in either `Started`, or `Disconnected(reason)` followed by `Stopped`. That includes a failed `Join`, so a "Connecting…" UI can't hang. Connections are never exposed: peers appear as players. The transport (KCP, Steam) is chosen per game inside the Mirror implementation.
 
-```csharp
-public interface IGameSession   // extends section 3
-{
-    void StartLocal();              // couch play, no network
-    void Host();                    // host + client
-    void Join(string address);      // or a lobby id once Steam is in
-    void Leave();
-    event Action Started;
-    event Action Stopped;
-    event Action<string> Disconnected;   // reason, for UI
-}
-```
+## 11. Time: [`IGameClock`](../Packages/com.couchcat.net/Runtime/Clock/IGameClock.cs)
 
-- Peers connecting and leaving are already covered by `PlayerAdded` / `PlayerRemoved`. Connections themselves are never exposed.
-- The transport (KCP, Steam) is a Mirror implementation detail, chosen per game.
-
----
-
-## 11. Time: `IGameClock` (with the first synced timer)
-
-```csharp
-public interface IGameClock
-{
-    double Time { get; }   // same value on all machines, within latency
-}
-```
+`Now` is monotonic and synchronised within latency, but has an **arbitrary starting point**: only differences between two values mean anything. The pattern is that the authority stores an end time in replicated state, and every machine compares against it.
 
 - **Local:** `Time.timeAsDouble`.
 - **Mirror:** `NetworkTime.time`.
-- **Use for:** round timers and cooldowns that every client must agree on.
 
----
+## 12. Serialization: [`INetSerializable`](../Packages/com.couchcat.net/Runtime/Serialization/INetSerializable.cs)
 
-## 12. Serialization: `INetSerializable` (decide before sections 5–7)
+Mirror's code generator only covers assemblies that reference Mirror. Our intents and messages live in Mirror-free assemblies, so they serialize themselves.
 
-Mirror's code generator (Weaver) only creates readers and writers for types in assemblies that reference Mirror. Our intents and messages live in Mirror-free assemblies, so Mirror can't serialize them automatically.
-
-```csharp
-// Named per type, not overloaded, so a write and its read can't silently pick different types.
-public interface INetWriter { void WriteInt(int v); void WriteFloat(float v); void WriteString(string v); /* bool, byte, uint, long, double, Vector2/3, Quaternion, Color32, PlayerId, NetObjectId */ }
-public interface INetReader { int ReadInt(); float ReadFloat(); string ReadString(); /* ... */ }
-
-public interface INetSerializable
-{
-    void Serialize(INetWriter writer);
-    void Deserialize(INetReader reader);
-}
-```
-
+- **One named method per type** (`WriteInt`, …), not overloads, so a write and its read can't silently disagree. Enums go through their underlying type; lists are a count followed by the items.
+- **Untrusted input.** On the authority, `Deserialize` reads client data.
+  - Strings and bytes only have bounded reads (`ReadString(max)`, `ReadBytes(max)`).
+  - Any truncated, oversized or malformed data throws `NetReadException`.
+  - The pipeline drops the message, and on the authority also disconnects the sender.
+- **Mirror:** `INetWriter`/`INetReader` wrap `NetworkWriter`/`NetworkReader`. One wrapper message carries a stable type id and the payload. The type id is a hash of the full type name, checked for collisions at startup.
 - **Local:** never serializes, because the struct is passed directly.
-- **Mirror:** `INetWriter` / `INetReader` wrap `NetworkWriter` / `NetworkReader`. One wrapper message carries a type id and the payload.
-- **Cost:** each intent or message writes about 5 lines of `Write`/`Read`. Possible later: a source generator to write them.
-- **Type ids:** we need a stable id per message type that's the same on all builds, e.g. a hash of the full type name, checked for collisions at startup.
-- **Alternative:** `Assets`-side code that references Mirror declares the real `NetworkMessage`s per game. That's rejected, because it isn't reusable.
+- Intents and messages can't be `readonly struct`, because `Deserialize` writes into them.
 
----
+## 13. Transform and animation: [`IMotionSync`](../Packages/com.couchcat.net/Runtime/Sync/IMotionSync.cs), [`IAnimatorSync`](../Packages/com.couchcat.net/Runtime/Sync/IAnimatorSync.cs)
 
-## 13. Transform and animation sync: `IMotionSync`, `IAnimatorSync` (with the first moving / animated networked object)
+The Mirror components (`NetworkTransform`, `NetworkAnimator`) stay on the prefabs and do the syncing. Gameplay keeps setting `transform.position` and animator floats/bools/ints as usual. Two things leak into gameplay code, so each gets a wrapper that does the local-or-Mirror check once:
 
-The Mirror components (`NetworkTransform`, `NetworkRigidbody`, `NetworkAnimator`) stay on the prefabs and do the actual syncing. Most of it is automatic: gameplay keeps setting `transform.position` and `animator.SetFloat/SetBool/SetInteger` as usual.
+1. **Triggers aren't synced** by `animator.SetTrigger`. Mirror needs `networkAnimator.SetTrigger`.
+2. **Authority and teleporting.** Only the side with authority may move or animate the object. Teleports must go through Mirror, or remote copies slide across the map.
 
-**Expected (to verify in the Sandbox):** these components sit idle when no server or client is running, so the same prefab works in couch play and no Mirror prefab variants are needed. A game that never uses Mirror simply doesn't add them.
-
-Two things do leak into gameplay code, so each gets a thin wrapper. The local-or-Mirror check happens once, inside the wrapper component:
-
-1. **Animator triggers aren't synced.** `animator.SetTrigger` plays only on one machine. Mirror needs `networkAnimator.SetTrigger`.
-2. **Movement authority and teleporting.** Only the side with authority may move a synced object (the owner for client authority, the host for server authority). A teleport has to go through Mirror's teleport/reset call, or remote players see the object slide across the map.
-
-```csharp
-public interface IAnimatorSync
-{
-    Animator Animator { get; }          // for SetFloat/SetBool/SetInteger, which sync automatically
-    void SetTrigger(string name);
-    void SetTrigger(int id);           // Animator.StringToHash
-    void ResetTrigger(string name);
-    void ResetTrigger(int id);
-}
-
-public interface IMotionSync
-{
-    bool HasMovementAuthority { get; }  // may this machine move the object?
-    void Teleport(Vector3 pos, Quaternion rot);  // snap, don't interpolate
-}
-```
-
-| | Local (gameplayer package) | Mirror (net.mirror package) |
+| | Local | Mirror |
 | --- | --- | --- |
-| `SetTrigger` / `ResetTrigger` | `animator.SetTrigger` | `networkAnimator.SetTrigger` |
-| `HasMovementAuthority` | always `true` | read from the `NetworkTransform`: owner (client authority) or `isServer` (server authority) |
+| triggers | `animator.SetTrigger` | `networkAnimator.SetTrigger` |
+| `HasMovementAuthority` / `HasAnimatorAuthority` | `true` | from the component's sync direction: owner, or server |
 | `Teleport` | set position and rotation | Mirror's teleport/reset API |
 
-**Rule:** gameplay never calls `animator.SetTrigger` directly, and only moves synced objects when `HasMovementAuthority` is true. Player movement scripts are only enabled on local players anyway, so in practice this mostly matters for props and physics objects.
+To verify in the Sandbox during the Mirror PR: the components sit idle when no network is running, so one prefab works in couch play too.
 
-### Still not abstracted
-- **Client prediction / lag compensation:** too game-specific. Revisit if the physics carry system needs it.
-- **Interest management / visibility.**
-- **The transport.**
-- **`NetworkTransform` / `NetworkAnimator` settings** (sync rate, interpolation, which parameters are synced). These are configured per prefab.
-
----
-
-## Local-only (not networking, listed for completeness)
-
-- `IPlayerActions`, device pairing and join/leave input: the Input plugin.
-- Camera and viewport layout: ScreenSplitter (uses section 2 only).
-- Look raycast and interaction prompts: the Interaction plugin.
+**Not abstracted:** client prediction and lag compensation, interest management, the transport, and per-prefab sync settings.
 
 ---
 
 ## Open questions
 
-1. **Replicated state (section 7):** real SyncVars in each adapter (a), or a generic net-var over messages (b)?
-2. **Local intent timing:** should `LocalIntentSink` call the handler immediately or queue it to the next frame? Immediate is simpler. Queued behaves more like the network, which catches "it works locally, breaks online" order bugs early.
-3. **Serialization (section 12):** hand-written `Write`/`Read`, or invest in a source generator?
-4. **Host as player:** on the host, `SendToAll` also reaches the host's own local players. Confirm that every handler is safe to run on the host.
-5. **Authority validation:** besides overriding `from`, should the intent pipeline offer a standard "can this player do this?" hook (range checks, ownership)?
-6. ~~**Package split**~~ **Decided:** all interfaces and the local implementation go in `com.couchcat.net`; the Mirror implementation in `com.couchcat.net.mirror`.
+1. **Replicated state (section 7):** real SyncVars per adapter (a), or a generic net-var over messages (b)? Decide in the Mirror PR; the interface doesn't change.
+2. ~~**Local intent timing**~~ **Decided:** queued, never inside `Send`, so local play behaves like online.
+3. **Serialization (section 12):** keep hand-written `Serialize`/`Deserialize`, or later add a source generator that writes them? The interface stays the same either way.
+4. **Host as player:** the host receives its own `SendToAll`. Every message handler must be safe to run on the host.
+5. **Authority validation:** sender validation is decided (section 5). Still open: should the intent pipeline offer a standard "may this player do this?" hook (range checks, ownership), or does each handler check?
+6. ~~**Package split**~~ **Decided:** interfaces and the local implementation in `com.couchcat.net`, Mirror in `com.couchcat.net.mirror`. The `gameplayer` package is removed.
 
 ## Order
 
-| When | Sections |
+| PR | Contents |
 | --- | --- |
-| GamePlayer issue (now) | 1, 2 |
-| Decide before Interaction | 12, open questions 1, 2, 6 |
-| With Interaction | 3, 4, 5, 6 |
-| As features need them | 7, 8, 11, 13 |
-| Game flow / lobby | 9, 10 |
-| Mirror adapter (`net.mirror`) | implements each section as it lands |
+| 1: interfaces | all sections (this PR) |
+| 2: local implementation | every interface, single machine; registries and the queued intent/message bus first |
+| 3: Mirror implementation | `com.couchcat.net.mirror`; settles open question 1; host+client tests |
+| then | split screen on the local player registry; input; interaction |

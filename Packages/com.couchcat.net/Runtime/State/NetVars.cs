@@ -6,6 +6,10 @@ namespace CouchCat.Net
     /// <summary>
     /// A value that is the same on every machine. Replaces Mirror's <c>[SyncVar]</c> with a hook.
     /// </summary>
+    /// <remarks>
+    /// Players who join later receive the current value, but <see cref="Changed"/> isn't raised
+    /// for it: read <see cref="Value"/> when you start, then listen for changes.
+    /// </remarks>
     public interface IReadOnlyNetVar<T>
     {
         T Value { get; }
@@ -18,7 +22,7 @@ namespace CouchCat.Net
     public interface INetVar<T> : IReadOnlyNetVar<T>
     {
         /// <summary>
-        /// Authority only. On other machines it logs an error and does nothing.
+        /// Authority only: on other machines it logs an error and does nothing.
         /// Does nothing if the value is equal to the current one.
         /// </summary>
         void Set(T value);
@@ -28,6 +32,10 @@ namespace CouchCat.Net
     /// A list that is the same on every machine. Replaces Mirror's <c>SyncList</c>.
     /// Iterate with <c>for</c>, not <c>foreach</c>, to avoid allocating.
     /// </summary>
+    /// <remarks>
+    /// Players who join later receive the current contents without events: read the list when you
+    /// start, then listen for changes.
+    /// </remarks>
     public interface IReadOnlyNetList<T> : IReadOnlyList<T>
     {
         /// <summary>Raised on every machine after an item was inserted, with (index, item).</summary>
@@ -43,7 +51,10 @@ namespace CouchCat.Net
         event Action Cleared;
     }
 
-    /// <summary>A replicated list that the authority can change. Every method is authority only.</summary>
+    /// <summary>
+    /// A replicated list that the authority can change. Every method is authority only: on other
+    /// machines it logs an error and does nothing.
+    /// </summary>
     public interface INetList<T> : IReadOnlyNetList<T>
     {
         void Add(T item);

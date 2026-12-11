@@ -20,7 +20,7 @@ namespace CouchCat.Net
 
         public bool Equals(NetObjectId other) => Value == other.Value;
         public override bool Equals(object obj) => obj is NetObjectId other && Equals(other);
-        public override int GetHashCode() => (int)Value;
+        public override int GetHashCode() => unchecked((int)Value); // safe even if a project compiles with -checked+
         public override string ToString() => IsValid ? $"NetObject#{Value}" : "NetObject#None";
 
         public static bool operator ==(NetObjectId a, NetObjectId b) => a.Value == b.Value;
