@@ -32,14 +32,17 @@ namespace CouchCat.Net
     public interface IPlayerRegistry : IReadOnlyPlayerRegistry
     {
         /// <summary>
-        /// Called when the player comes into existence on this machine. Returns false, and changes
+        /// Called when the player comes into existence on this machine, before any local player for
+        /// it is added to the local player registry. Returns false, and changes
         /// nothing, if the id is <see cref="PlayerId.None"/> or already registered. The registry
         /// never assigns ids: the implementation does, so they match on every machine.
         /// </summary>
         bool TryAdd(IGamePlayer player);
 
         /// <summary>
-        /// Called when the player goes away on this machine, before it is destroyed.
+        /// Called when the player goes away on this machine, before it is destroyed and after its
+        /// local player (if any) was removed from the local player registry, so a registered local
+        /// player's <see cref="ILocalPlayer.Player"/> is always registered too.
         /// Returns false if the player was not registered.
         /// </summary>
         bool Remove(IGamePlayer player);

@@ -13,6 +13,9 @@ namespace CouchCat.Net
     /// sends the player's <see cref="PlayerId"/> and the authority checks that the id belongs to
     /// a player played through the sending connection (one connection can carry several local
     /// players). If it doesn't, the intent is dropped and logged, and the handler never runs.
+    /// The id is resolved again when the handler is about to run: if the player was removed in the
+    /// meantime (left, despawned), the intent is dropped, so <paramref name="from"/> is always a
+    /// registered player.
     /// </param>
     public delegate void IntentHandler<T>(IGamePlayer from, in T intent)
         where T : struct, IIntent, INetSerializable;

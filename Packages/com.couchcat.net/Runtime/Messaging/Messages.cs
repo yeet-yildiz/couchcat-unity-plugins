@@ -12,6 +12,9 @@ namespace CouchCat.Net
     /// For <see cref="IMessageBus.SendTo{T}"/>: the player it was addressed to, always a local
     /// player on this machine, so a handler serving several local players can tell who it's for.
     /// Null for <see cref="IMessageBus.SendToAll{T}"/> and <see cref="IMessageBus.SendToAllExcept{T}"/>.
+    /// Resolved from its <see cref="PlayerId"/> when the handler is about to run: if the target is no
+    /// longer a local player on this machine by then, the message is dropped, so a non-null target
+    /// is always registered.
     /// </param>
     public delegate void MessageHandler<T>(in T message, IGamePlayer target)
         where T : struct, IMessage, INetSerializable;
@@ -20,6 +23,8 @@ namespace CouchCat.Net
     /// <remarks>
     /// <para>Delivery: reliable and in send order. Handlers never run inside a Send call, not even
     /// on the host or in local play. The host is also a client, so it receives what it sends.</para>
+    /// <para>A message sent after <see cref="ISpawner.Spawn"/> is delivered after <see cref="ISpawner.Spawned"/>
+    /// was raised for that object, on every machine, so <see cref="NetObjectId"/>s in it resolve.</para>
     /// <para>Messages are not replayed to players who join later. Anything a late joiner must
     /// know belongs in replicated state (<see cref="INetVar{T}"/>), not in a message.</para>
     /// <para>Generic with a struct constraint, so messages are never boxed. C# can't infer

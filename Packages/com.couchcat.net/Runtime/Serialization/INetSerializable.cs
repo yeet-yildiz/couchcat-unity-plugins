@@ -62,7 +62,9 @@ namespace CouchCat.Net
     /// <summary>Network reader. Mirrors <see cref="INetWriter"/>.</summary>
     /// <remarks>
     /// Every read throws <see cref="NetReadException"/> when the data is truncated, a length is
-    /// over its limit, or a value is malformed. Nothing else is thrown for bad data. The pipeline
+    /// over its limit, or a value is malformed. Malformed includes NaN and infinity in
+    /// <see cref="ReadFloat"/>, <see cref="ReadDouble"/>, the vector reads and <see cref="ReadQuaternion"/>,
+    /// so those always return finite values. Nothing else is thrown for bad data. The pipeline
     /// catches it and drops the message; on the authority it also disconnects the sender, since
     /// a valid client never sends malformed data.
     /// </remarks>
@@ -80,7 +82,11 @@ namespace CouchCat.Net
         float ReadFloat();
         double ReadDouble();
 
-        /// <summary>Returns null if null was written. Throws <see cref="NetReadException"/> if longer than <paramref name="maxLength"/> characters.</summary>
+        /// <summary>
+        /// Returns null if null was written. <paramref name="maxLength"/> counts characters (UTF-16
+        /// code units, i.e. <c>string.Length</c>). Throws <see cref="NetReadException"/> if it's longer;
+        /// the encoded size is checked against that limit before anything is allocated.
+        /// </summary>
         string ReadString(int maxLength);
 
         /// <summary>Throws <see cref="NetReadException"/> if longer than <paramref name="maxLength"/> bytes.</summary>

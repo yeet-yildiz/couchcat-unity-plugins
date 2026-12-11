@@ -35,6 +35,7 @@ Why `com.couchcat.net` looks the way it does, and what the local and Mirror impl
 - **Authority only** means: on any other machine the call logs an error and does nothing. Every implementation enforces it, including the local one, so a mistake shows up in couch play rather than first appearing online.
 - **Read-only vs writable registries.** Gameplay gets `IReadOnly…Registry`. Only implementations add and remove entries, so a HUD script can't remove a player by accident.
 - **Lifetime.** A reference to a player, local player or networked object is valid from its Added event to its Removed event. Implementations remove themselves *before* being destroyed. A destroyed MonoBehaviour held through an interface isn't `== null` (Unity's fake-null only works on the concrete type), so it must never be reachable. Where a reference would outlive its target, the API uses an id instead (`INetObject.OwnerId`, the spawner's `owner`).
+- **Queued dispatch re-resolves players.** Intent and message handlers run later than the send, so the pipeline carries `PlayerId`s and resolves them again just before calling the handler. If the sender (intents) or target (`SendTo`) was removed in between, the intent or message is dropped. A handler therefore never receives a removed player.
 - **Late subscribers.** Added, Spawned and SceneLoaded events aren't replayed. Every registry exposes its current contents, and scenes expose `CurrentScene`.
 - **No boxing.** Value types implement `IEquatable<T>`. Intents and messages go through generic APIs with a struct constraint and `in` parameters. `IReadOnlyList` properties say to iterate with `for`. Tests assert zero allocations.
 
@@ -63,6 +64,8 @@ The local player's GameObject, which Mirror calls `isLocalPlayer`, but up to 4 p
 | --- | --- | --- |
 | add | `LocalPlayer` component, on enable | `OnStartLocalPlayer` (first couch player), `OnStartAuthority` (extra couch players; Mirror allows one local player per connection) |
 | remove | on disable | `OnStopLocalPlayer` / `OnStopAuthority` / `OnStopClient` |
+
+**Order:** the player is added before its local player, and the local player is removed before its player. A registered local player's `Player` is therefore always registered too.
 
 How `isLocalPlayer` checks are replaced:
 - **"Is this player mine?"** Use `IsLocal` or `TryGetLocalPlayer`.
@@ -96,6 +99,7 @@ Game logic lives in one handler per intent type, which runs on the authority. Bo
 1. The client sends the sending player's `PlayerId` along with the intent.
 2. The authority checks that the id belongs to a player played through that connection.
 3. If it doesn't, the intent is dropped and logged.
+4. Just before the handler runs, the id is resolved again. If the player was removed in the meantime, the intent is dropped.
 
 | | Local | Mirror |
 | --- | --- | --- |
@@ -109,6 +113,8 @@ Real `[ClientRpc]`/`[Command]` methods only work inside a Mirror `NetworkBehavio
 
 - **`SendTo(target, …)`** passes `target` to the handler. When several local players share a machine, each handler can tell who the message is for. Broadcasts pass `null`.
 - **Delivery:** reliable and in order. Handlers never run inside a Send call. Messages aren't replayed to late joiners: anything they need must be replicated state.
+- **Targets are re-resolved:** if a `SendTo` target is no longer a local player when the handler would run, the message is dropped.
+- **Ordering with spawning:** a message sent after `Spawn` arrives after `Spawned` on every machine, so its `NetObjectId`s resolve.
 
 | | Local | Mirror |
 | --- | --- | --- |
@@ -138,6 +144,7 @@ Mirror does the replication: `NetworkServer.Spawn` creates the object on every c
 | The host sets values after spawning, so clients get defaults | The `setup` callback runs before the network spawn, so replicated values go out with it. |
 | `Object.Destroy` on a networked object leaves ghosts | Always `Despawn`. The Mirror implementation logs an error otherwise. |
 | A GameObject reference is sent to another machine | Every spawned object is an `INetObject`. Refer to it by `NetObjectId`. |
+| The prefab has no `INetObject` component | `Spawn` returns null and logs an error, like the other rejections. |
 
 The local spawner enforces the same rules. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
 
@@ -148,14 +155,22 @@ The local spawner enforces the same rules. Test plan for the Mirror PR: run a ho
 
 ## 10. Session lifecycle: [`IGameSession`](../Packages/com.couchcat.net/Runtime/Session/IGameSession.cs)
 
-Every start ends in either `Started`, or `Disconnected(reason)` followed by `Stopped`. That includes a failed `Join`, so a "Connecting…" UI can't hang. Connections are never exposed: peers appear as players. The transport (KCP, Steam) is chosen per game inside the Mirror implementation.
+Every start ends in exactly one of:
+- `Started` (success)
+- `Disconnected(reason)` followed by `Stopped` (failure, including a failed `Join`)
+- `Stopped` alone (cancelled with `Leave()`)
+
+A "Connecting…" UI closes on `Started` or `Stopped` and can't hang. Connections are never exposed: peers appear as players. The transport (KCP, Steam) is chosen per game inside the Mirror implementation.
 
 ## 11. Time: [`IGameClock`](../Packages/com.couchcat.net/Runtime/Clock/IGameClock.cs)
 
-`Now` is monotonic and synchronised within latency, but has an **arbitrary starting point**: only differences between two values mean anything. The pattern is that the authority stores an end time in replicated state, and every machine compares against it.
+`Now` is synchronised within latency, but has an **arbitrary starting point**: only differences between two values mean anything. The pattern is that the authority stores an end time in replicated state, and every machine compares against it.
 
-- **Local:** `Time.timeAsDouble`.
-- **Mirror:** `NetworkTime.time`.
+- **Real time:** it ignores `Time.timeScale`. If it followed `timeScale`, pausing couch play would freeze timers that keep running online.
+- **Never goes backwards** on one machine. A client's estimate of the host clock can be corrected downwards, so the Mirror implementation holds the last value until the estimate catches up.
+
+- **Local:** `Time.unscaledTimeAsDouble`.
+- **Mirror:** `NetworkTime.time`, clamped so it never decreases. To check in the Mirror PR: that Mirror's clock is unscaled too.
 
 ## 12. Serialization: [`INetSerializable`](../Packages/com.couchcat.net/Runtime/Serialization/INetSerializable.cs)
 
@@ -164,7 +179,8 @@ Mirror's code generator only covers assemblies that reference Mirror. Our intent
 - **One named method per type** (`WriteInt`, …), not overloads, so a write and its read can't silently disagree. Enums go through their underlying type; lists are a count followed by the items.
 - **Untrusted input.** On the authority, `Deserialize` reads client data.
   - Strings and bytes only have bounded reads (`ReadString(max)`, `ReadBytes(max)`).
-  - Any truncated, oversized or malformed data throws `NetReadException`.
+  - `ReadString(max)` counts characters (`string.Length`). The encoded size is checked before allocating.
+  - Any truncated, oversized or malformed data throws `NetReadException`. Malformed includes NaN and infinity in float, vector and quaternion reads, so a client can't inject them into positions or physics.
   - The pipeline drops the message, and on the authority also disconnects the sender.
 - **Mirror:** `INetWriter`/`INetReader` wrap `NetworkWriter`/`NetworkReader`. One wrapper message carries a stable type id and the payload. The type id is a hash of the full type name, checked for collisions at startup.
 - **Local:** never serializes, because the struct is passed directly.

@@ -10,8 +10,13 @@ namespace CouchCat.Net
     /// <para>Rule: gameplay checks <see cref="IsAuthority"/>, never <c>isServer</c>.
     /// Connections are never exposed: peers appear as players in <see cref="IReadOnlyPlayerRegistry"/>.</para>
     /// <para>Every start (<see cref="StartLocal"/>, <see cref="Host"/>, <see cref="Join"/>) ends in
-    /// exactly one of: <see cref="Started"/>, or <see cref="Disconnected"/> followed by
-    /// <see cref="Stopped"/>. A UI waiting on "Connecting..." can rely on that.</para>
+    /// exactly one of:</para>
+    /// <list type="bullet">
+    /// <item><see cref="Started"/>: success.</item>
+    /// <item><see cref="Disconnected"/> followed by <see cref="Stopped"/>: failure.</item>
+    /// <item><see cref="Stopped"/> alone: cancelled with <see cref="Leave"/> before it started.</item>
+    /// </list>
+    /// <para>A "Connecting..." UI should close on <see cref="Started"/> or <see cref="Stopped"/>, which covers all three.</para>
     /// </remarks>
     public interface IGameSession
     {

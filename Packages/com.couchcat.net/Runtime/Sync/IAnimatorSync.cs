@@ -25,12 +25,19 @@ namespace CouchCat.Net
         /// <summary>Requires <see cref="HasAnimatorAuthority"/>: otherwise it logs an error and does nothing.</summary>
         void SetTrigger(string name);
 
-        /// <summary>Same as <see cref="SetTrigger(string)"/>, with an id from <see cref="Animator.StringToHash"/>.</summary>
+        /// <summary>
+        /// Same as <see cref="SetTrigger(string)"/>, with an id from <see cref="Animator.StringToHash"/>.
+        /// Requires <see cref="HasAnimatorAuthority"/>: otherwise it logs an error and does nothing.
+        /// </summary>
         void SetTrigger(int id);
 
         /// <summary>Requires <see cref="HasAnimatorAuthority"/>: otherwise it logs an error and does nothing.</summary>
         void ResetTrigger(string name);
 
+        /// <summary>
+        /// Same as <see cref="ResetTrigger(string)"/>, with an id from <see cref="Animator.StringToHash"/>.
+        /// Requires <see cref="HasAnimatorAuthority"/>: otherwise it logs an error and does nothing.
+        /// </summary>
         void ResetTrigger(int id);
     }
 }

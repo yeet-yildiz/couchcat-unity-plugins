@@ -48,13 +48,17 @@ namespace CouchCat.Net
     public interface ILocalPlayerRegistry : IReadOnlyLocalPlayerRegistry
     {
         /// <summary>
-        /// Called when a player starts being played at this screen. Gives it the lowest free local
+        /// Called when a player starts being played at this screen, after its <see cref="ILocalPlayer.Player"/>
+        /// was added to the player registry. Gives it the lowest free local
         /// index. Returns false, and changes nothing, when all indices are taken or the player is
         /// already added.
         /// </summary>
         bool TryAdd(ILocalPlayer player, out int localIndex);
 
-        /// <summary>Frees the player's index, before it is destroyed. Returns false if it was not added.</summary>
+        /// <summary>
+        /// Frees the player's index, before it is destroyed and before its <see cref="ILocalPlayer.Player"/>
+        /// is removed from the player registry. Returns false if it was not added.
+        /// </summary>
         bool Remove(ILocalPlayer player);
     }
 }

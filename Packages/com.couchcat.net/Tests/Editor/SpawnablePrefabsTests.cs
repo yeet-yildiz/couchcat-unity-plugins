@@ -63,6 +63,19 @@ namespace CouchCat.Net.Tests
         }
 
         [Test]
+        public void ChangingTheList_AfterReading_UpdatesContainsAndPrefabs()
+        {
+            asset.SetPrefabs(new[] { listed });
+            Assert.IsFalse(asset.Contains(other));                 // builds the cache
+            Assert.AreEqual(1, asset.Prefabs.Count);
+
+            asset.SetPrefabs(new[] { listed, other });
+
+            Assert.IsTrue(asset.Contains(other));
+            CollectionAssert.AreEqual(new[] { listed, other }, (IEnumerable<GameObject>)asset.Prefabs);
+        }
+
+        [Test]
         public void FindProblems_ReportsEmptyAndDuplicateEntries()
         {
             var problems = SpawnablePrefabs.FindProblems(new[] { listed, null, listed });
