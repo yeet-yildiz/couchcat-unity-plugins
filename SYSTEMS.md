@@ -30,7 +30,7 @@ Status: `com.couchcat.net` interfaces are in review. Nothing is implemented yet.
 ```
 couchcat-unity-plugins/
   Packages/
-    com.couchcat.net/           network-agnostic interfaces (+ local implementation next)
+    com.couchcat.net/           network-agnostic interfaces + local implementation
     com.couchcat.splitscreen/   depends on net
     (next) com.couchcat.net.mirror
     (later) com.couchcat.input, com.couchcat.interaction

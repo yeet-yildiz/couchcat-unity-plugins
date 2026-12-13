@@ -11,7 +11,8 @@ namespace CouchCat.Net
     /// <remarks>
     /// Empty and duplicate entries are ignored. They, and prefabs without an <see cref="INetObject"/>
     /// on their root (which <see cref="ISpawner.Spawn"/> would reject), are reported as warnings in
-    /// the Inspector.
+    /// the Inspector. Prefabs without an <see cref="INetObject"/> are also reported as errors when
+    /// entering play mode, and fail the build.
     /// </remarks>
     [CreateAssetMenu(menuName = "CouchCat/Net/Spawnable Prefabs", fileName = "SpawnablePrefabs")]
     public sealed class SpawnablePrefabs : ScriptableObject
@@ -55,11 +56,17 @@ namespace CouchCat.Net
                 var entry = entries[i];
                 if (entry == null) problems.Add($"Entry {i} is empty.");
                 else if (!seen.Add(entry)) problems.Add($"Entry {i} ({entry.name}) is listed twice.");
-                else if (!entry.TryGetComponent(out INetObject _))
+                else if (LacksNetObject(entry))
                     problems.Add($"Entry {i} ({entry.name}) has no INetObject component on its root, so it can't be spawned.");
             }
             return problems;
         }
+
+        /// <summary>True for a prefab that <see cref="ISpawner.Spawn"/> would reject: no <see cref="INetObject"/> on its root.</summary>
+        internal static bool LacksNetObject(GameObject prefab) => !prefab.TryGetComponent(out INetObject _);
+
+        /// <summary>The list as serialized, with empty and duplicate entries.</summary>
+        internal IReadOnlyList<GameObject> Entries => prefabs;
 
         internal void SetPrefabs(IEnumerable<GameObject> entries)
         {

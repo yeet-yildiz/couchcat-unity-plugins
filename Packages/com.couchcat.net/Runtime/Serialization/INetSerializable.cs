@@ -8,7 +8,8 @@ namespace CouchCat.Net
     /// </summary>
     /// <remarks>
     /// <para>Needed because Mirror's code generation only covers assemblies that reference Mirror.
-    /// The local implementation never calls these.</para>
+    /// The local implementation calls these too, in the Editor and development builds, so a
+    /// mismatch shows up in couch play.</para>
     /// <para><see cref="Deserialize"/> must read exactly what <see cref="Serialize"/> wrote, in
     /// the same order. Because it writes into the struct, intents and messages can't be
     /// <c>readonly struct</c>.</para>

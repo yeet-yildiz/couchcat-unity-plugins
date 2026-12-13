@@ -5,7 +5,7 @@ Why `com.couchcat.net` looks the way it does, and what the local and Mirror impl
 **Signatures and exact rules live in the code.** This doc links to each file instead of repeating signatures, so the two can't drift apart. If they disagree, the XML docs in the code win.
 
 - **Interfaces:** `com.couchcat.net`, Mirror-free.
-- **Local implementation:** same package. Single machine, couch play. Next PR.
+- **Local implementation:** same package, namespace `CouchCat.Net.Local`. Single machine, couch play. The registries and the `NetObject` component have no network code and are shared with the Mirror implementation.
 - **Mirror implementation:** `com.couchcat.net.mirror`, reusable across games, the only place that references Mirror. PR after that.
 
 ---
@@ -144,9 +144,9 @@ Mirror does the replication: `NetworkServer.Spawn` creates the object on every c
 | The host sets values after spawning, so clients get defaults | The `setup` callback runs before the network spawn, so replicated values go out with it. |
 | `Object.Destroy` on a networked object leaves ghosts | Always `Despawn`. The Mirror implementation logs an error otherwise. |
 | A GameObject reference is sent to another machine | Every spawned object is an `INetObject`. Refer to it by `NetObjectId`. |
-| The prefab has no `INetObject` component | Reported in the Inspector when it's added to `SpawnablePrefabs`. `Spawn` also returns null and logs an error. |
+| The prefab has no `INetObject` component | Reported in the Inspector when it's added to `SpawnablePrefabs`, as an error when entering play mode, and it fails the build. `Spawn` also returns null and logs an error. |
 
-The local spawner enforces the same rules. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
+The local spawner enforces the same rules. It assigns ids through the `NetObject` component, so a prefab's root needs `NetObject` specifically, not just any `INetObject`. The `setup` callback runs before the id is assigned, as with Mirror. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
 
 ## 9. Scenes: [`ISceneFlow`](../Packages/com.couchcat.net/Runtime/Scenes/ISceneFlow.cs)
 
@@ -184,7 +184,7 @@ Mirror's code generator only covers assemblies that reference Mirror. Our intent
   - The pipeline drops the message. On the authority, it also disconnects the client. On a client, a message from the authority that fails to read is logged as an error (a bug or version mismatch), and the client stays connected.
 - **Writers refuse non-finite values.** The Send call logs an error naming the type and sends nothing, so a NaN bug on the host shows up on the host instead of as silent drops on every client. To send "unbounded", use a flag or sentinel.
 - **Mirror:** `INetWriter`/`INetReader` wrap `NetworkWriter`/`NetworkReader`. One wrapper message carries a stable type id and the payload. The type id is a hash of the full type name, checked for collisions at startup.
-- **Local:** never serializes, because the struct is passed directly.
+- **Local:** in the Editor and development builds, every intent and message is serialized and read back when it is sent, and handlers receive the copy. This catches a non-finite value or a `Deserialize` that doesn't match its `Serialize` (including one that leaves bytes unread) in couch play, not only online: the Send call logs an error and sends nothing. Release builds pass the struct directly. (Raised in review on the interfaces PR.)
 - Intents and messages can't be `readonly struct`, because `Deserialize` writes into them.
 
 ## 13. Transform and animation: [`IMotionSync`](../Packages/com.couchcat.net/Runtime/Sync/IMotionSync.cs), [`IAnimatorSync`](../Packages/com.couchcat.net/Runtime/Sync/IAnimatorSync.cs)
@@ -221,5 +221,6 @@ To verify in the Sandbox during the Mirror PR: the components sit idle when no n
 | --- | --- |
 | 1: interfaces | all sections (this PR) |
 | 2: local implementation | every interface, single machine; registries and the queued intent/message bus first |
+| then | wiring: one setup object or games constructing each piece, and what calls `LocalMessaging.Dispatch` each frame |
 | 3: Mirror implementation | `com.couchcat.net.mirror`; settles open question 1; host+client tests |
 | then | split screen on the local player registry; input; interaction |
