@@ -95,6 +95,14 @@ namespace CouchCat.Net.Tests
         }
 
         [Test]
+        public void Writer_RefusesALoneSurrogate_AndWritesNothingForIt()
+        {
+            Assert.Throws<NetWriteException>(() => writer.WriteString("a\uD83D"));
+            Assert.Throws<NetWriteException>(() => writer.WriteString("\uDE3A"));
+            Assert.AreEqual(0, writer.Written.Count);
+        }
+
+        [Test]
         public void Reader_RejectsNonFiniteValues()
         {
             writer.WriteInt(BitConverter.SingleToInt32Bits(float.NaN));

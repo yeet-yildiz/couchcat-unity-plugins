@@ -14,8 +14,8 @@ namespace CouchCat.Net.Tests
         public void SetUp()
         {
             asset = ScriptableObject.CreateInstance<SpawnablePrefabs>();
-            listed = new GameObject("Listed", typeof(FakeNetObject));
-            other = new GameObject("Other", typeof(FakeNetObject));
+            listed = new GameObject("Listed", typeof(NetObject));
+            other = new GameObject("Other", typeof(NetObject));
         }
 
         [TearDown]
@@ -90,7 +90,7 @@ namespace CouchCat.Net.Tests
             {
                 var problems = SpawnablePrefabs.FindProblems(new[] { listed, plain });
                 CollectionAssert.AreEqual(
-                    new[] { "Entry 1 (Plain) has no INetObject component on its root, so it can't be spawned." },
+                    new[] { "Entry 1 (Plain) has no NetObject component on its root, so it can't be spawned." },
                     problems);
             }
             finally

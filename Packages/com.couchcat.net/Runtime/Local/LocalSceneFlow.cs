@@ -9,21 +9,29 @@ namespace CouchCat.Net.Local
     /// <see cref="SceneManager.LoadSceneAsync(string, LoadSceneMode)"/>.
     /// </summary>
     /// <remarks>
-    /// The scene must be in the build settings. Only one load at a time: a <see cref="LoadScene"/>
-    /// while another is in progress logs an error and does nothing.
+    /// <para>The scene must be in the build settings. Only one load at a time: a
+    /// <see cref="LoadScene"/> while another is in progress logs an error and does nothing.</para>
+    /// <para>If the session is left while a scene loads, the load still finishes and
+    /// <see cref="CurrentScene"/> names it, but <see cref="SceneLoaded"/> isn't raised: its handlers
+    /// would set up a session that no longer exists.</para>
     /// </remarks>
-    public sealed class LocalSceneFlow : ISceneFlow
+    public sealed class LocalSceneFlow : ISceneFlow, IDisposable
     {
         private readonly IGameSession session;
         private AsyncOperation loading;
+        private int sessionsEnded;
 
         public LocalSceneFlow(IGameSession session)
         {
             this.session = session ?? throw new ArgumentNullException(nameof(session));
             CurrentScene = SceneManager.GetActiveScene().name;
+            session.Stopped += OnStopped;
         }
 
         public string CurrentScene { get; private set; }
+
+        /// <summary>True from <see cref="LoadScene"/> until the load completes.</summary>
+        public bool IsLoading => loading != null;
 
         public event Action<string> SceneLoadStarted;
         public event Action<string> SceneLoaded;
@@ -35,9 +43,9 @@ namespace CouchCat.Net.Local
                 Debug.LogError($"Didn't load scene {sceneName}: only the authority can change scenes.");
                 return;
             }
-            if (string.IsNullOrEmpty(sceneName) || !Application.CanStreamedLevelBeLoaded(sceneName))
+            if (string.IsNullOrEmpty(sceneName))
             {
-                Debug.LogError($"Didn't load scene '{sceneName}': it isn't in the build settings.");
+                Debug.LogError("Didn't load a scene: no scene name was given.");
                 return;
             }
             if (loading != null)
@@ -45,15 +53,32 @@ namespace CouchCat.Net.Local
                 Debug.LogError($"Didn't load scene {sceneName}: {CurrentScene} is still loading.");
                 return;
             }
+            if (!Application.CanStreamedLevelBeLoaded(sceneName))
+            {
+                Debug.LogError($"Didn't load scene {sceneName}: it isn't in the build settings.");
+                return;
+            }
 
+            var operation = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
+            if (operation == null)
+            {
+                Debug.LogError($"Didn't load scene {sceneName}: SceneManager refused to load it.");
+                return;
+            }
+
+            int sessionAtStart = sessionsEnded;
+            loading = operation;
             CurrentScene = sceneName;
-            loading = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
-            loading.completed += _ =>
+            operation.completed += _ =>
             {
                 loading = null;
-                SceneLoaded?.Invoke(sceneName);
+                if (sessionsEnded == sessionAtStart) SafeEvents.Raise(SceneLoaded, sceneName);
             };
-            SceneLoadStarted?.Invoke(sceneName);
+            SafeEvents.Raise(SceneLoadStarted, sceneName);
         }
+
+        public void Dispose() => session.Stopped -= OnStopped;
+
+        private void OnStopped() => sessionsEnded++;
     }
 }

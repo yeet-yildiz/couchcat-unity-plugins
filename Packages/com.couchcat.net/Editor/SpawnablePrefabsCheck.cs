@@ -4,13 +4,17 @@ using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 
-namespace CouchCat.Net.Editor
+// Not CouchCat.Net.Editor: that namespace would hide UnityEditor.Editor inside every CouchCat.Net.* namespace.
+namespace CouchCat.Net.EditorTools
 {
     /// <summary>
-    /// Finds spawnable prefabs without an <see cref="INetObject"/> on their root, which
+    /// Finds spawnable prefabs without a <see cref="NetObject"/> on their root, which
     /// <see cref="ISpawner.Spawn"/> would reject at runtime. Runs when entering play mode (errors
     /// in the Console) and before every build (the build fails). The Inspector only warns when the
     /// list itself is edited, which misses a prefab that loses its component later.
+    /// <para>It checks every <see cref="SpawnablePrefabs"/> asset in the project, so a broken list
+    /// fails the build even if the build doesn't use it. Keep work-in-progress lists valid, or
+    /// outside the project.</para>
     /// </summary>
     [InitializeOnLoad]
     internal sealed class SpawnablePrefabsCheck : IPreprocessBuildWithReport
@@ -21,7 +25,7 @@ namespace CouchCat.Net.Editor
 
         public void OnPreprocessBuild(BuildReport report) => ThrowIfProblems(FindProblems(LoadAll()));
 
-        /// <summary>One message per listed prefab without an <see cref="INetObject"/>, naming the list asset.</summary>
+        /// <summary>One message per listed prefab without a <see cref="NetObject"/>, naming the list asset.</summary>
         internal static List<(SpawnablePrefabs asset, string message)> FindProblems(IEnumerable<SpawnablePrefabs> assets)
         {
             var problems = new List<(SpawnablePrefabs, string)>();
@@ -33,7 +37,7 @@ namespace CouchCat.Net.Editor
                 {
                     var entry = entries[i];
                     if (entry != null && SpawnablePrefabs.LacksNetObject(entry))
-                        problems.Add((asset, $"{asset.name}: entry {i} ({entry.name}) has no INetObject component on its root, so it can't be spawned."));
+                        problems.Add((asset, $"{asset.name}: entry {i} ({entry.name}) has no {nameof(NetObject)} component on its root, so it can't be spawned."));
                 }
             }
             return problems;
@@ -44,7 +48,7 @@ namespace CouchCat.Net.Editor
             if (problems.Count == 0) return;
             var lines = new string[problems.Count];
             for (int i = 0; i < problems.Count; i++) lines[i] = problems[i].message;
-            throw new BuildFailedException("Spawnable prefabs without INetObject:\n" + string.Join("\n", lines));
+            throw new BuildFailedException($"Spawnable prefabs without {nameof(NetObject)}:\n" + string.Join("\n", lines));
         }
 
         private static void OnPlayModeStateChanged(PlayModeStateChange change)

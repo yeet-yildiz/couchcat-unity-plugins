@@ -144,9 +144,9 @@ Mirror does the replication: `NetworkServer.Spawn` creates the object on every c
 | The host sets values after spawning, so clients get defaults | The `setup` callback runs before the network spawn, so replicated values go out with it. |
 | `Object.Destroy` on a networked object leaves ghosts | Always `Despawn`. The Mirror implementation logs an error otherwise. |
 | A GameObject reference is sent to another machine | Every spawned object is an `INetObject`. Refer to it by `NetObjectId`. |
-| The prefab has no `INetObject` component | Reported in the Inspector when it's added to `SpawnablePrefabs`, as an error when entering play mode, and it fails the build. `Spawn` also returns null and logs an error. |
+| The prefab has no `NetObject` component | Reported in the Inspector when it's added to `SpawnablePrefabs`, as an error when entering play mode, and it fails the build. `Spawn` also returns null and logs an error. |
 
-The local spawner enforces the same rules. It assigns ids through the `NetObject` component, so a prefab's root needs `NetObject` specifically, not just any `INetObject`. The `setup` callback runs before the id is assigned, as with Mirror. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
+The local spawner enforces the same rules. Spawners assign ids and owners through the `NetObject` component, so a prefab's root needs `NetObject` specifically, not just any `INetObject`, and the prefab check enforces that. Its binding methods are internal; `CouchCat.Net.Mirror` gets them through `InternalsVisibleTo`. The `setup` callback runs before the id is assigned, as with Mirror. Test plan for the Mirror PR: run a host and a client in one process, spawn on the host, and assert the object appears on the client with its `setup` values.
 
 ## 9. Scenes: [`ISceneFlow`](../Packages/com.couchcat.net/Runtime/Scenes/ISceneFlow.cs)
 
@@ -184,7 +184,7 @@ Mirror's code generator only covers assemblies that reference Mirror. Our intent
   - The pipeline drops the message. On the authority, it also disconnects the client. On a client, a message from the authority that fails to read is logged as an error (a bug or version mismatch), and the client stays connected.
 - **Writers refuse non-finite values.** The Send call logs an error naming the type and sends nothing, so a NaN bug on the host shows up on the host instead of as silent drops on every client. To send "unbounded", use a flag or sentinel.
 - **Mirror:** `INetWriter`/`INetReader` wrap `NetworkWriter`/`NetworkReader`. One wrapper message carries a stable type id and the payload. The type id is a hash of the full type name, checked for collisions at startup.
-- **Local:** in the Editor and development builds, every intent and message is serialized and read back when it is sent, and handlers receive the copy. This catches a non-finite value or a `Deserialize` that doesn't match its `Serialize` (including one that leaves bytes unread) in couch play, not only online: the Send call logs an error and sends nothing. Release builds pass the struct directly. (Raised in review on the interfaces PR.)
+- **Local:** in the Editor and development builds, every intent and message is serialized and read back when it is sent, and handlers receive the copy. This catches a non-finite value or a `Deserialize` that doesn't match its `Serialize` (including one that leaves bytes unread) in couch play, not only online: the Send call logs an error and sends nothing. The same goes for a string that isn't valid UTF-16 (a lone surrogate from cutting an emoji in half) and for any other exception thrown by `Serialize` or `Deserialize`. Release builds pass the struct directly. (Raised in review on the interfaces PR.)
 - Intents and messages can't be `readonly struct`, because `Deserialize` writes into them.
 
 ## 13. Transform and animation: [`IMotionSync`](../Packages/com.couchcat.net/Runtime/Sync/IMotionSync.cs), [`IAnimatorSync`](../Packages/com.couchcat.net/Runtime/Sync/IAnimatorSync.cs)
@@ -198,7 +198,7 @@ The Mirror components (`NetworkTransform`, `NetworkAnimator`) stay on the prefab
 | --- | --- | --- |
 | triggers | `animator.SetTrigger` | `networkAnimator.SetTrigger` |
 | `HasMovementAuthority` / `HasAnimatorAuthority` | `true` | from the component's sync direction: owner, or server |
-| `Teleport` | set position and rotation | Mirror's teleport/reset API |
+| `Teleport` | set position and rotation; a `CharacterController` is disabled around the move, a 3D `Rigidbody` is moved directly | Mirror's teleport/reset API |
 
 To verify in the Sandbox during the Mirror PR: the components sit idle when no network is running, so one prefab works in couch play too.
 

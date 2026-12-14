@@ -42,7 +42,7 @@ In the Editor and development builds, `LocalMessaging` serializes and reads back
 
 Wiring these together, and calling `Dispatch()` each frame, is up to the game for now.
 
-`SpawnablePrefabs` lists are checked for prefabs without `INetObject` when entering play mode (errors in the Console) and before every build (the build fails).
+`SpawnablePrefabs` lists are checked for prefabs without a `NetObject` component when entering play mode (errors in the Console) and before every build (the build fails). Every list in the project is checked, not only the ones a build uses.
 
 ## Rules
 

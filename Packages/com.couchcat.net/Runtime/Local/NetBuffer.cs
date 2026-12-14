@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace CouchCat.Net.Local
 {
-    /// <summary>Thrown by <see cref="NetBufferWriter"/> for values that must not be sent (NaN, infinity).</summary>
+    /// <summary>Thrown by <see cref="NetBufferWriter"/> for values that must not be sent (NaN, infinity, invalid UTF-16).</summary>
     internal sealed class NetWriteException : Exception
     {
         public NetWriteException(string message) : base(message) { }
@@ -56,7 +56,17 @@ namespace CouchCat.Net.Local
                 WriteInt(-1);
                 return;
             }
-            int byteCount = Utf8.GetByteCount(value);
+            int byteCount;
+            try
+            {
+                byteCount = Utf8.GetByteCount(value);
+            }
+            catch (EncoderFallbackException)
+            {
+                // A lone surrogate, e.g. a string cut in the middle of an emoji. Checked before
+                // writing, so a rejected string writes nothing at all.
+                throw new NetWriteException("WriteString got a string that isn't valid UTF-16 (a lone surrogate, often from cutting a string in the middle of an emoji).");
+            }
             WriteInt(byteCount);
             Utf8.GetBytes(value, Take(byteCount));
         }

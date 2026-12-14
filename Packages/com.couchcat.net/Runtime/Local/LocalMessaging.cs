@@ -18,12 +18,17 @@ namespace CouchCat.Net.Local
     /// read back when it is sent, and the handlers get the copy. A non-finite value, or a
     /// <see cref="INetSerializable.Deserialize"/> that doesn't read back what
     /// <see cref="INetSerializable.Serialize"/> wrote, then fails in couch play instead of only
-    /// online: the Send call logs an error and sends nothing. Release builds skip this.</para>
-    /// <para>When the session stops, everything still queued is dropped.</para>
+    /// online: the Send call logs an error and sends nothing. So does any other exception thrown by
+    /// <see cref="INetSerializable.Serialize"/> or <see cref="INetSerializable.Deserialize"/>.
+    /// Release builds skip this.</para>
+    /// <para>When the session is left, everything still queued is dropped, before
+    /// <see cref="IGameSession.Stopped"/> is raised.</para>
+    /// <para>A handler that calls <see cref="Dispatch"/> gets a warning and nothing else: the
+    /// outer call is already delivering everything that was queued.</para>
     /// </remarks>
     public sealed class LocalMessaging : IIntentSink, IIntentHandlers, IMessageBus, IDisposable
     {
-        private readonly IGameSession session;
+        private readonly LocalSession session;
         private readonly IReadOnlyPlayerRegistry players;
         private readonly IReadOnlyLocalPlayerRegistry localPlayers;
 
@@ -33,13 +38,14 @@ namespace CouchCat.Net.Local
         private readonly NetBufferWriter writer = new NetBufferWriter();
         private readonly NetBufferReader reader = new NetBufferReader();
         private int generation;
+        private bool dispatching;
 
-        public LocalMessaging(IGameSession session, IReadOnlyPlayerRegistry players, IReadOnlyLocalPlayerRegistry localPlayers)
+        public LocalMessaging(LocalSession session, IReadOnlyPlayerRegistry players, IReadOnlyLocalPlayerRegistry localPlayers)
         {
             this.session = session ?? throw new ArgumentNullException(nameof(session));
             this.players = players ?? throw new ArgumentNullException(nameof(players));
             this.localPlayers = localPlayers ?? throw new ArgumentNullException(nameof(localPlayers));
-            session.Stopped += DropQueued;
+            session.Ended += DropQueued;
         }
 
         /// <summary>
@@ -62,12 +68,25 @@ namespace CouchCat.Net.Local
         /// </summary>
         public void Dispatch()
         {
-            int startGeneration = generation;
-            for (int count = order.Count; count > 0 && generation == startGeneration; count--)
-                order.Dequeue().DispatchNext(this);
+            if (dispatching)
+            {
+                Debug.LogWarning($"{nameof(LocalMessaging)}.{nameof(Dispatch)} was called from a handler. Ignored: the dispatch in progress delivers everything queued before it.");
+                return;
+            }
+            dispatching = true;
+            try
+            {
+                int startGeneration = generation;
+                for (int count = order.Count; count > 0 && order.Count > 0 && generation == startGeneration; count--)
+                    order.Dequeue().DispatchNext(this);
+            }
+            finally
+            {
+                dispatching = false;
+            }
         }
 
-        public void Dispose() => session.Stopped -= DropQueued;
+        public void Dispose() => session.Ended -= DropQueued;
 
         // ---- Intents ----
 
@@ -237,6 +256,11 @@ namespace CouchCat.Net.Local
                 Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: {e.Message}");
                 return false;
             }
+            catch (Exception e)
+            {
+                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Serialize threw {e.GetType().Name}: {e.Message}");
+                return false;
+            }
 
             reader.Reset(writer.Written);
             var copy = default(T);
@@ -249,6 +273,11 @@ namespace CouchCat.Net.Local
             catch (NetReadException e)
             {
                 Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Deserialize doesn't read back what Serialize wrote. {e.Message}");
+                return false;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Deserialize threw {e.GetType().Name}: {e.Message}");
                 return false;
             }
             value = copy;

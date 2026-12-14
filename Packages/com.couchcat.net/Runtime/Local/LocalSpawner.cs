@@ -11,16 +11,21 @@ namespace CouchCat.Net.Local
     /// </summary>
     /// <remarks>
     /// <para>The prefab's root needs a <see cref="NetObject"/> component, which is what lets the spawner assign
-    /// the id. Another <see cref="INetObject"/> implementation is rejected with an error.</para>
+    /// the id.</para>
     /// <para><see cref="Spawned"/> is raised before <see cref="Spawn"/> returns. A message sent
     /// afterwards is queued, so it is always delivered after <see cref="Spawned"/>.</para>
     /// <para>A spawned object destroyed without <see cref="Despawn"/> (by a scene change, for
-    /// example) still raises <see cref="Despawned"/> and is unregistered. When the session stops,
-    /// every spawned object is despawned.</para>
+    /// example) still raises <see cref="Despawned"/> and is unregistered.</para>
+    /// <para>When the session is left, every spawned object is despawned while this machine is still
+    /// the authority, so <see cref="Despawned"/> handlers can still change replicated state, send
+    /// messages and despawn other objects. Messages sent then are dropped with the rest of the
+    /// queue. Spawning is rejected from that point on.</para>
+    /// <para>A <see cref="Spawned"/> or <see cref="Despawned"/> subscriber that throws is logged, and
+    /// the others still run. The object is registered or unregistered and destroyed regardless.</para>
     /// </remarks>
     public sealed class LocalSpawner : ISpawner, IDisposable
     {
-        private readonly IGameSession session;
+        private readonly LocalSession session;
         private readonly SpawnablePrefabs prefabs;
         private readonly INetObjectRegistry objects;
         private readonly IReadOnlyPlayerRegistry players;
@@ -29,7 +34,7 @@ namespace CouchCat.Net.Local
         private readonly Action<NetObject> onDestroyedWhileSpawned;
         private uint nextId = 1;
 
-        public LocalSpawner(IGameSession session, SpawnablePrefabs prefabs, INetObjectRegistry objects,
+        public LocalSpawner(LocalSession session, SpawnablePrefabs prefabs, INetObjectRegistry objects,
                             IReadOnlyPlayerRegistry players, IReadOnlyLocalPlayerRegistry localPlayers)
         {
             this.session = session ?? throw new ArgumentNullException(nameof(session));
@@ -38,7 +43,7 @@ namespace CouchCat.Net.Local
             this.players = players ?? throw new ArgumentNullException(nameof(players));
             this.localPlayers = localPlayers ?? throw new ArgumentNullException(nameof(localPlayers));
             onDestroyedWhileSpawned = OnDestroyedWhileSpawned;
-            session.Stopped += DespawnAll;
+            session.Ending += DespawnAll;
         }
 
         public event Action<GameObject> Spawned;
@@ -48,11 +53,11 @@ namespace CouchCat.Net.Local
                                 PlayerId owner = default, Action<GameObject> setup = null)
         {
             if (!session.IsAuthority) return Reject("only the authority can spawn.");
+            if (session.IsEnding) return Reject("the session is ending.");
             if (prefab == null) return Reject("the prefab is null.");
             if (!prefabs.Contains(prefab)) return Reject($"{prefab.name} isn't listed in {prefabs.name}.");
-            if (!prefab.TryGetComponent(out INetObject _)) return Reject($"{prefab.name} has no INetObject component on its root.");
-            if (!prefab.TryGetComponent(out NetObject _))
-                return Reject($"{prefab.name} implements INetObject with its own component; add a {nameof(NetObject)} component instead, so the spawner can assign its id.");
+            // The SpawnablePrefabs check reports this in the Inspector, on entering play mode and in builds.
+            if (SpawnablePrefabs.LacksNetObject(prefab)) return Reject($"{prefab.name} has no {nameof(NetObject)} component on its root.");
             if (owner.IsValid && !players.TryGet(owner, out _)) return Reject($"the owner {owner} isn't a registered player.");
 
             var instance = Object.Instantiate(prefab, position, rotation);
@@ -75,7 +80,7 @@ namespace CouchCat.Net.Local
             netObject.Bind(NextFreeId(), owner, players, localPlayers, onDestroyedWhileSpawned);
             spawned.Add(instance, netObject);
             objects.TryAdd(netObject);
-            Spawned?.Invoke(instance);
+            SafeEvents.Raise(Spawned, instance);
             return instance;
         }
 
@@ -95,13 +100,13 @@ namespace CouchCat.Net.Local
             DestroyNow(instance);
         }
 
-        public void Dispose() => session.Stopped -= DespawnAll;
+        public void Dispose() => session.Ending -= DespawnAll;
 
         private void Release(GameObject instance, NetObject netObject)
         {
             netObject.Unbind();
             spawned.Remove(instance);
-            Despawned?.Invoke(instance);
+            SafeEvents.Raise(Despawned, instance);
             objects.Remove(netObject);
         }
 

@@ -85,120 +85,52 @@ namespace CouchCat.Net.Tests
 
             CollectionAssert.AreEqual(new[] { "started active=True" }, log);
         }
-    }
 
-    public class LocalNetVarTests
-    {
-        private LocalSession session;
-
-        [SetUp]
-        public void SetUp()
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
         {
-            session = new LocalSession();
+            session.Started += () => throw new System.InvalidOperationException("started failed");
+            session.Stopped += () => throw new System.InvalidOperationException("stopped failed");
+            session.Started += () => log.Add("started later");
+            session.Stopped += () => log.Add("stopped later");
+
+            LogAssert.Expect(LogType.Exception, new Regex("started failed"));
             session.StartLocal();
-        }
-
-        [Test]
-        public void Set_ChangesTheValue_AndRaisesChangedWithOldAndNew()
-        {
-            var netVar = new LocalNetVar<int>(session, 3);
-            (int, int) change = default;
-            netVar.Changed += (o, n) => change = (o, n);
-
-            netVar.Set(5);
-
-            Assert.AreEqual(5, netVar.Value);
-            Assert.AreEqual((3, 5), change);
-        }
-
-        [Test]
-        public void Set_ToTheSameValue_DoesNothing()
-        {
-            var netVar = new LocalNetVar<string>(session, "a");
-            int changes = 0;
-            netVar.Changed += (_, __) => changes++;
-
-            netVar.Set("a");
-
-            Assert.AreEqual(0, changes);
-        }
-
-        [Test]
-        public void Set_IsAuthorityOnly()
-        {
-            var netVar = new LocalNetVar<int>(session, 1);
+            LogAssert.Expect(LogType.Exception, new Regex("stopped failed"));
             session.Leave();
 
-            LogAssert.Expect(LogType.Error, new Regex("only the authority"));
-            netVar.Set(2);
-
-            Assert.AreEqual(1, netVar.Value);
-        }
-    }
-
-    public class LocalNetListTests
-    {
-        private LocalSession session;
-        private LocalNetList<string> list;
-        private List<string> log;
-
-        [SetUp]
-        public void SetUp()
-        {
-            session = new LocalSession();
-            session.StartLocal();
-            list = new LocalNetList<string>(session);
-            log = new List<string>();
-            list.Added += (i, item) => log.Add($"added {i} {item}");
-            list.Removed += (i, item) => log.Add($"removed {i} {item}");
-            list.Replaced += (i, o, n) => log.Add($"replaced {i} {o}->{n}");
-            list.Cleared += () => log.Add("cleared");
+            CollectionAssert.AreEqual(new[] { "started active=True", "started later", "stopped active=False", "stopped later" }, log);
         }
 
         [Test]
-        public void Changes_RaiseEventsWithIndices()
+        public void AStoppedHandler_CanStartANewSession()
         {
-            list.Add("a");
-            list.Add("c");
-            list.Insert(1, "b");
-            list.Set(0, "A");
-            list.RemoveAt(2);
-
-            CollectionAssert.AreEqual(new[] { "A", "b" }, list);
-            Assert.AreEqual("b", list[1]);
-            Assert.AreEqual(2, list.Count);
-
-            list.Clear();
-
-            CollectionAssert.AreEqual(new[]
+            System.Action playAgain = null;
+            playAgain = () =>
             {
-                "added 0 a", "added 1 c", "added 1 b", "replaced 0 a->A", "removed 2 c", "cleared",
-            }, log);
-            Assert.AreEqual(0, list.Count);
-        }
+                session.Stopped -= playAgain;
+                session.StartLocal();
+            };
+            session.Stopped += playAgain;
+            session.StartLocal();
 
-        [Test]
-        public void Changes_AreAuthorityOnly()
-        {
-            list.Add("a");
             session.Leave();
-            log.Clear();
 
-            LogAssert.Expect(LogType.Error, new Regex("Add: only the authority"));
-            list.Add("b");
-            LogAssert.Expect(LogType.Error, new Regex("Clear: only the authority"));
-            list.Clear();
-
-            CollectionAssert.AreEqual(new[] { "a" }, list);
-            CollectionAssert.IsEmpty(log);
+            Assert.IsTrue(session.IsActive);
         }
 
         [Test]
-        public void BadIndex_Throws()
+        public void LeavingFromAnEndingStep_DoesNothingMore()
         {
-            Assert.Throws<System.ArgumentOutOfRangeException>(() => list.RemoveAt(0));
-            Assert.Throws<System.ArgumentOutOfRangeException>(() => list.Set(0, "x"));
-            CollectionAssert.IsEmpty(log);
+            int stopped = 0;
+            session.Stopped += () => stopped++;
+            session.Ending += () => session.Leave();
+            session.StartLocal();
+
+            session.Leave();
+
+            Assert.AreEqual(1, stopped);
+            Assert.IsFalse(session.IsActive);
         }
     }
 }

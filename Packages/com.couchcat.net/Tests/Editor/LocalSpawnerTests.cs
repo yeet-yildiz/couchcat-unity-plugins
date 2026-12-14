@@ -1,10 +1,7 @@
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text.RegularExpressions;
-using CouchCat.Net.Editor;
 using CouchCat.Net.Local;
 using NUnit.Framework;
-using UnityEditor.Build;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -122,7 +119,7 @@ namespace CouchCat.Net.Tests
             LogAssert.Expect(LogType.Error, new Regex("Unlisted isn't listed"));
             Assert.IsNull(spawner.Spawn(unlisted, Vector3.zero, Quaternion.identity));
 
-            LogAssert.Expect(LogType.Error, new Regex("Foreign implements INetObject with its own component"));
+            LogAssert.Expect(LogType.Error, new Regex("Foreign has no NetObject component on its root"));
             Assert.IsNull(spawner.Spawn(foreignNetObject, Vector3.zero, Quaternion.identity));
 
             LogAssert.Expect(LogType.Error, new Regex("owner Player#9 isn't a registered player"));
@@ -182,18 +179,116 @@ namespace CouchCat.Net.Tests
         }
 
         [Test]
-        public void DestroyingWithoutDespawn_StillRaisesDespawnedAndUnregisters()
+        public void ThrowingDespawnedHandler_IsLogged_AndTheObjectIsStillUnregisteredAndDestroyed()
         {
-            var instance = Track(spawner.Spawn(prefab, Vector3.zero, Quaternion.identity));
-            var netObject = instance.GetComponent<NetObject>();
-            GameObject despawned = null;
-            spawner.Despawned += go => despawned = go;
+            var instance = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            var later = new List<GameObject>();
+            spawner.Despawned += _ => throw new System.InvalidOperationException("handler failed");
+            spawner.Despawned += later.Add;
 
-            // Edit mode doesn't call OnDestroy on DestroyImmediate, so invoke what it would run.
-            typeof(NetObject).GetMethod("OnDestroy", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(netObject, null);
+            LogAssert.Expect(LogType.Exception, new Regex("handler failed"));
+            spawner.Despawn(instance);
 
-            Assert.AreSame(instance, despawned);
+            CollectionAssert.AreEqual(new[] { instance }, later, "later subscribers still run");
             Assert.AreEqual(0, objects.Objects.Count);
+            Assert.IsTrue(instance == null, "destroyed");
+        }
+
+        [Test]
+        public void ThrowingDespawnedHandler_DoesNotStopLeaveFromDespawningTheRest()
+        {
+            spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            spawner.Despawned += _ => throw new System.InvalidOperationException("handler failed");
+
+            LogAssert.Expect(LogType.Exception, new Regex("handler failed"));
+            LogAssert.Expect(LogType.Exception, new Regex("handler failed"));
+            world.Session.Leave();
+
+            Assert.AreEqual(0, objects.Objects.Count);
+        }
+
+        [Test]
+        public void ThrowingSpawnedHandler_IsLogged_AndSpawnStillReturnsTheInstance()
+        {
+            spawner.Spawned += _ => throw new System.InvalidOperationException("handler failed");
+
+            LogAssert.Expect(LogType.Exception, new Regex("handler failed"));
+            var instance = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+
+            Assert.IsNotNull(instance);
+            Assert.AreEqual(1, objects.Objects.Count);
+        }
+
+        [Test]
+        public void LeavingTheSession_DespawnsWhileStillTheAuthority()
+        {
+            var netVar = new LocalNetVar<int>(world.Session, 0);
+            spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            bool authority = false;
+            spawner.Despawned += _ =>
+            {
+                authority = world.Session.IsAuthority;
+                netVar.Set(1); // would log "only the authority" after IsActive turned false
+            };
+
+            world.Session.Leave();
+
+            Assert.IsTrue(authority);
+            Assert.AreEqual(1, netVar.Value);
+        }
+
+        [Test]
+        public void SpawningFromADespawnedHandlerDuringLeave_IsRejected()
+        {
+            spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            GameObject respawned = null;
+            spawner.Despawned += _ => respawned = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+
+            LogAssert.Expect(LogType.Error, new Regex("the session is ending"));
+            world.Session.Leave();
+
+            Assert.IsNull(respawned);
+            Assert.AreEqual(0, objects.Objects.Count);
+        }
+
+        [Test]
+        public void AStoppedHandlerThatStartsANewSession_KeepsWhatTheNewSessionSpawns()
+        {
+            spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            GameObject fresh = null;
+            System.Action playAgain = null;
+            playAgain = () =>
+            {
+                world.Session.Stopped -= playAgain;
+                world.Session.StartLocal();
+                fresh = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity);
+            };
+            world.Session.Stopped += playAgain;
+
+            world.Session.Leave();
+
+            Assert.IsTrue(world.Session.IsActive);
+            Assert.IsNotNull(fresh, "the new session's object survives");
+            Assert.AreEqual(1, objects.Objects.Count);
+            Assert.AreSame(fresh, objects.Objects[0].GameObject);
+        }
+
+        [Test]
+        public void NetObject_SetOwner_RaisesOwnerChanged_OnlyWhenTheOwnerChanges()
+        {
+            var owner = world.Player(1);
+            var netObject = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity).GetComponent<NetObject>();
+            var changes = new List<PlayerId>();
+            netObject.OwnerChanged += o => changes.Add(o.OwnerId);
+
+            netObject.SetOwner(owner.Id);
+            netObject.SetOwner(owner.Id);
+            Assert.IsTrue(netObject.IsOwnedLocally);
+            netObject.SetOwner(PlayerId.None);
+
+            CollectionAssert.AreEqual(new[] { owner.Id, PlayerId.None }, changes);
+            Assert.IsFalse(netObject.IsOwnedLocally);
         }
 
         [Test]
@@ -207,59 +302,6 @@ namespace CouchCat.Net.Tests
             world.Messaging.Dispatch();
 
             Assert.IsTrue(resolved);
-        }
-    }
-
-    public class SpawnablePrefabsCheckTests
-    {
-        private SpawnablePrefabs asset;
-        private GameObject good;
-        private GameObject plain;
-
-        [SetUp]
-        public void SetUp()
-        {
-            asset = ScriptableObject.CreateInstance<SpawnablePrefabs>();
-            asset.name = "Prefabs";
-            good = new GameObject("Good", typeof(NetObject));
-            plain = new GameObject("Plain");
-        }
-
-        [TearDown]
-        public void TearDown()
-        {
-            Object.DestroyImmediate(asset);
-            Object.DestroyImmediate(good);
-            Object.DestroyImmediate(plain);
-        }
-
-        [Test]
-        public void FindProblems_ReportsOnlyPrefabsWithoutNetObject()
-        {
-            asset.SetPrefabs(new[] { good, null, plain, good });
-
-            var problems = SpawnablePrefabsCheck.FindProblems(new[] { asset, null });
-
-            Assert.AreEqual(1, problems.Count);
-            Assert.AreSame(asset, problems[0].asset);
-            Assert.AreEqual("Prefabs: entry 2 (Plain) has no INetObject component on its root, so it can't be spawned.", problems[0].message);
-        }
-
-        [Test]
-        public void ThrowIfProblems_FailsTheBuild()
-        {
-            asset.SetPrefabs(new[] { plain });
-            var problems = SpawnablePrefabsCheck.FindProblems(new[] { asset });
-
-            var e = Assert.Throws<BuildFailedException>(() => SpawnablePrefabsCheck.ThrowIfProblems(problems));
-            StringAssert.Contains("entry 0 (Plain)", e.Message);
-        }
-
-        [Test]
-        public void ThrowIfProblems_CleanList_DoesNotThrow()
-        {
-            asset.SetPrefabs(new[] { good });
-            Assert.DoesNotThrow(() => SpawnablePrefabsCheck.ThrowIfProblems(SpawnablePrefabsCheck.FindProblems(new[] { asset })));
         }
     }
 }

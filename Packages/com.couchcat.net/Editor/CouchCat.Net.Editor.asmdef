@@ -1,6 +1,6 @@
 {
     "name": "CouchCat.Net.Editor",
-    "rootNamespace": "CouchCat.Net.Editor",
+    "rootNamespace": "CouchCat.Net.EditorTools",
     "references": [
         "CouchCat.Net"
     ],

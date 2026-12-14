@@ -112,4 +112,27 @@ namespace CouchCat.Net.Tests
             B = reader.ReadInt();
         }
     }
+
+    internal struct Named : IIntent, IMessage, INetSerializable
+    {
+        public string Name;
+        public void Serialize(INetWriter writer) => writer.WriteString(Name);
+        public void Deserialize(INetReader reader) => Name = reader.ReadString(64);
+    }
+
+    /// <summary>Writes every element of an array field, so a null array throws NullReferenceException.</summary>
+    internal struct WithArray : IIntent, IMessage, INetSerializable
+    {
+        public int[] Values;
+        public void Serialize(INetWriter writer)
+        {
+            writer.WriteInt(Values.Length);
+            for (int i = 0; i < Values.Length; i++) writer.WriteInt(Values[i]);
+        }
+        public void Deserialize(INetReader reader)
+        {
+            Values = new int[reader.ReadInt()];
+            for (int i = 0; i < Values.Length; i++) Values[i] = reader.ReadInt();
+        }
+    }
 }

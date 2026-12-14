@@ -107,6 +107,59 @@ namespace CouchCat.Net.Tests
             CollectionAssert.AreEqual(new[] { "got 1" }, log);
         }
 
+        [Test]
+        public void DispatchFromAHandler_IsIgnoredWithAWarning_AndTheOuterDispatchFinishes()
+        {
+            MessageHandler<Ping> flush = (in Ping m, IGamePlayer _) =>
+            {
+                log.Add($"got {m.Value}");
+                world.Messaging.Dispatch();
+            };
+            world.Messaging.Subscribe(flush);
+            world.Messaging.SendToAll(new Ping(1));
+            world.Messaging.SendToAll(new Ping(2));
+
+            LogAssert.Expect(LogType.Warning, new Regex("Dispatch was called from a handler"));
+            LogAssert.Expect(LogType.Warning, new Regex("Dispatch was called from a handler"));
+            world.Messaging.Dispatch();
+
+            CollectionAssert.AreEqual(new[] { "got 1", "got 2" }, log);
+            Assert.AreEqual(0, world.Messaging.QueuedCount);
+        }
+
+        [Test]
+        public void AStoppedHandlerThatStartsANewSession_KeepsWhatTheNewSessionSends()
+        {
+            world.Messaging.Subscribe<Ping>(OnPingMessage);
+            world.Messaging.SendToAll(new Ping(1));
+            System.Action playAgain = null;
+            playAgain = () =>
+            {
+                world.Session.Stopped -= playAgain;
+                world.Session.StartLocal();
+                world.Messaging.SendToAll(new Ping(2));
+            };
+            world.Session.Stopped += playAgain;
+
+            world.Session.Leave();
+            world.Messaging.Dispatch();
+
+            CollectionAssert.AreEqual(new[] { "message 2 to all" }, log);
+        }
+
+        [Test]
+        public void AThrowingStoppedHandler_DoesNotKeepTheQueue()
+        {
+            world.Session.Stopped += () => throw new InvalidOperationException("stopped failed");
+            world.Messaging.Subscribe<Ping>(OnPingMessage);
+            world.Messaging.SendToAll(new Ping(1));
+
+            LogAssert.Expect(LogType.Exception, new Regex("stopped failed"));
+            world.Session.Leave();
+
+            Assert.AreEqual(0, world.Messaging.QueuedCount);
+        }
+
         // ---- Intents ----
 
         [Test]
@@ -334,6 +387,26 @@ namespace CouchCat.Net.Tests
         {
             LogAssert.Expect(LogType.Error, new Regex("Position"));
             world.Messaging.SendToAllExcept(world.Player(1), new Position { Value = new Vector3(float.NaN, 0, 0) });
+        }
+
+        [Test]
+        public void RoundTrip_RefusesAStringThatIsNotValidUtf16()
+        {
+            var cut = "cat 😺".Substring(0, 5); // ends in the first half of the emoji's surrogate pair
+
+            LogAssert.Expect(LogType.Error, new Regex(@"Didn't send message .*Named: WriteString got a string that isn't valid UTF-16"));
+            Assert.DoesNotThrow(() => world.Messaging.SendToAll(new Named { Name = cut }));
+
+            Assert.AreEqual(0, world.Messaging.QueuedCount);
+        }
+
+        [Test]
+        public void RoundTrip_LogsOtherSerializeExceptions_InsteadOfThrowing()
+        {
+            LogAssert.Expect(LogType.Error, new Regex(@"Didn't send intent .*WithArray: Serialize threw NullReferenceException"));
+            Assert.DoesNotThrow(() => world.Messaging.Send(world.Player(1), new WithArray()));
+
+            Assert.AreEqual(0, world.Messaging.QueuedCount);
         }
 
         [Test]
