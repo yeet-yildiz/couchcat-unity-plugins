@@ -2,7 +2,7 @@
 
 Network-agnostic interfaces for CouchCat games. Gameplay code and other plugins use these instead of Mirror, so the same code runs in couch play and online.
 
-Status: interfaces only. The local implementation and the Mirror implementation (`com.couchcat.net.mirror`) come next.
+Status: interfaces and the local (couch play) implementation. The Mirror implementation (`com.couchcat.net.mirror`) comes next.
 
 Design and rationale: [NETWORK-INTERFACES.md](https://github.com/yeet-yildiz/couchcat-unity-plugins/blob/main/docs/NETWORK-INTERFACES.md). The XML docs on each type are the exact contract.
 
@@ -22,6 +22,27 @@ Design and rationale: [NETWORK-INTERFACES.md](https://github.com/yeet-yildiz/cou
 | Time | `IGameClock` | `NetworkTime.time` |
 | Serialization | `INetSerializable`, `INetWriter`, `INetReader`, `NetReadException` | Weaver readers/writers |
 | Transform / animation | `IMotionSync`, `IAnimatorSync` | `NetworkTransform`, `NetworkAnimator` |
+
+## Local implementation (`CouchCat.Net.Local`)
+
+For couch play on one machine. Shared with the Mirror implementation: `PlayerRegistry`, `LocalPlayerRegistry`, `NetObjectRegistry`, and the `NetObject` component.
+
+| Interface | Class | Notes |
+| --- | --- | --- |
+| `IGameSession` | `LocalSession` | `StartLocal` starts as authority. `Host` and `Join` fail with `Disconnected`, then `Stopped`. |
+| `IIntentSink`, `IIntentHandlers`, `IMessageBus` | `LocalMessaging` | One queue in send order. Call `Dispatch()` once per frame. Queued items are dropped when the session stops. |
+| `ISpawner` | `LocalSpawner` | Needs `NetObject` on the prefab root. Despawns everything when the session stops. |
+| `INetObject` | `NetObject` | Put it on the root of every spawnable prefab. |
+| `INetVar<T>`, `INetList<T>` | `LocalNetVar<T>`, `LocalNetList<T>` | |
+| `ISceneFlow` | `LocalSceneFlow` | Single-mode async load, one at a time. |
+| `IGameClock` | `LocalClock` | `Time.unscaledTimeAsDouble` |
+| `IMotionSync`, `IAnimatorSync` | `LocalMotionSync`, `LocalAnimatorSync` | Components. Always have authority. |
+
+In the Editor and development builds, `LocalMessaging` serializes and reads back every intent and message, so serialization bugs and NaN show up in couch play rather than only online.
+
+Wiring these together, and calling `Dispatch()` each frame, is up to the game for now.
+
+`SpawnablePrefabs` lists are checked for prefabs without a `NetObject` component when entering play mode (errors in the Console) and before every build (the build fails). Every list in the project is checked, not only the ones a build uses.
 
 ## Rules
 

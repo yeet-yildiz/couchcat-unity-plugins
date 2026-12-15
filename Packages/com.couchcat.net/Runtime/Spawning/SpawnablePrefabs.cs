@@ -9,9 +9,12 @@ namespace CouchCat.Net
     /// knows the same prefabs (the Mirror implementation registers all of them at startup).
     /// </summary>
     /// <remarks>
-    /// Empty and duplicate entries are ignored. They, and prefabs without an <see cref="INetObject"/>
-    /// on their root (which <see cref="ISpawner.Spawn"/> would reject), are reported as warnings in
-    /// the Inspector.
+    /// Empty and duplicate entries are ignored. They, and prefabs without a <see cref="NetObject"/>
+    /// component on their root (which <see cref="ISpawner.Spawn"/> would reject), are reported as
+    /// warnings in the Inspector. Prefabs without a <see cref="NetObject"/> are also reported as
+    /// errors when entering play mode, and fail the build. Those two checks cover every
+    /// <see cref="SpawnablePrefabs"/> asset in the project, not only the ones a build uses, so
+    /// keep every list valid.
     /// </remarks>
     [CreateAssetMenu(menuName = "CouchCat/Net/Spawnable Prefabs", fileName = "SpawnablePrefabs")]
     public sealed class SpawnablePrefabs : ScriptableObject
@@ -43,7 +46,7 @@ namespace CouchCat.Net
         }
 
         /// <summary>
-        /// Messages for empty entries, duplicates, and prefabs without an <see cref="INetObject"/> on
+        /// Messages for empty entries, duplicates, and prefabs without a <see cref="NetObject"/> on
         /// their root, in list order. Empty when the list is clean.
         /// </summary>
         internal static List<string> FindProblems(IReadOnlyList<GameObject> entries)
@@ -55,11 +58,21 @@ namespace CouchCat.Net
                 var entry = entries[i];
                 if (entry == null) problems.Add($"Entry {i} is empty.");
                 else if (!seen.Add(entry)) problems.Add($"Entry {i} ({entry.name}) is listed twice.");
-                else if (!entry.TryGetComponent(out INetObject _))
-                    problems.Add($"Entry {i} ({entry.name}) has no INetObject component on its root, so it can't be spawned.");
+                else if (LacksNetObject(entry))
+                    problems.Add($"Entry {i} ({entry.name}) has no {nameof(NetObject)} component on its root, so it can't be spawned.");
             }
             return problems;
         }
+
+        /// <summary>
+        /// True for a prefab that <see cref="ISpawner.Spawn"/> would reject: no <see cref="NetObject"/>
+        /// on its root. Another <see cref="INetObject"/> implementation doesn't count, because
+        /// spawners assign ids and owners through <see cref="NetObject"/>.
+        /// </summary>
+        internal static bool LacksNetObject(GameObject prefab) => !prefab.TryGetComponent(out NetObject _);
+
+        /// <summary>The list as serialized, with empty and duplicate entries.</summary>
+        internal IReadOnlyList<GameObject> Entries => prefabs;
 
         internal void SetPrefabs(IEnumerable<GameObject> entries)
         {

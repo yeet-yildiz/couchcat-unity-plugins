@@ -4,8 +4,9 @@ using UnityEngine;
 namespace CouchCat.Net.Tests
 {
     /// <summary>
-    /// Minimal INetObject so test prefabs pass SpawnablePrefabs validation. Lives in a non-editor
-    /// test assembly because Unity can't attach MonoBehaviours from editor-only assemblies.
+    /// An INetObject that isn't <see cref="NetObject"/>, which spawners and the SpawnablePrefabs
+    /// check reject. Lives in a non-editor test assembly because Unity can't attach MonoBehaviours
+    /// from editor-only assemblies.
     /// </summary>
     public sealed class FakeNetObject : MonoBehaviour, INetObject
     {
