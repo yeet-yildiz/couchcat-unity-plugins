@@ -93,3 +93,65 @@ jobs:
         with:
           name: test-results
           path: artifacts
+
+  packages:
+    name: List packages
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "list=$(python3 .github/scripts/make_ci_project.py --list)" >> "$GITHUB_OUTPUT"
+
+  # R5: every package compiles with only its own dependencies, and its EditMode tests pass there.
+  compile-alone:
+    name: Compile alone (${{ matrix.package }})
+    needs: [validate, packages]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.list) }}
+    permissions:
+      contents: read
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for license
+        id: check
+        run: |
+          if [ -z "$UNITY_LICENSE" ] || [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ]; then
+            echo "::error::Unity license secrets (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD) are not set."
+            exit 1
+          fi
+
+      - name: Generate CI project with only this package and its dependencies
+        env:
+          PACKAGE: ${{ matrix.package }}  # via env, not interpolated into the script: it comes from folder names
+        run: python3 .github/scripts/make_ci_project.py CIProject "$UNITY_VERSION" --only "$PACKAGE"
+
+      - uses: actions/cache@v4
+        with:
+          path: CIProject/Library
+          key: Library-only-${{ matrix.package }}-${{ env.UNITY_VERSION }}-${{ hashFiles('Packages/**/package.json') }}
+          restore-keys: Library-only-${{ matrix.package }}-${{ env.UNITY_VERSION }}-
+
+      - name: Run EditMode tests
+        uses: game-ci/unity-test-runner@v4
+        with:
+          projectPath: CIProject
+          unityVersion: ${{ env.UNITY_VERSION }}
+          testMode: editmode
+          artifactsPath: artifacts-only
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compile-alone-${{ matrix.package }}
+          path: artifacts-only
