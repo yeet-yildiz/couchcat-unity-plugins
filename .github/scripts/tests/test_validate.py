@@ -189,5 +189,40 @@ class DependencyRules(RepoTest):
         self.assertEqual([], [vp.format_finding(f) for f in found])
 
 
+class InternalsVisibleTo(RepoTest):
+    def _ivt(self, name, rel="/Runtime/AssemblyInfo.cs", prefix=""):
+        path = self.root / (ALPHA + rel)
+        path.write_text(path.read_text() + prefix + f'[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("{name}")]\n',
+                        encoding="utf-8")
+
+    def test_foreign_assembly_is_flagged(self):
+        self._ivt("Somebody.Else")
+        found = self.findings()
+        self.assertOnly("internals-visible-to", found)
+        self.assertEqual(5, found[0].line)
+
+    def test_public_key_suffix_is_ignored(self):
+        self._ivt("Somebody.Else, PublicKey=0024")
+        self.assertOnly("internals-visible-to", self.findings())
+
+    def test_allow_listed_assembly_is_fine(self):
+        self._ivt("Somebody.Else")
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d["couchcat"].update({"internalsVisibleTo": ["Somebody.Else"]}))
+        self.assertClean(self.findings())
+
+    def test_own_tests_and_editor_assemblies_are_fine(self):
+        self._ivt("CouchCat.Alpha.Tests")
+        self._ivt("CouchCat.Alpha.PlayModeTests")
+        self.assertClean(self.findings())
+
+    def test_another_packages_test_assembly_is_not_fine(self):
+        self._ivt("CouchCat.Beta.Tests")
+        self.assertOnly("internals-visible-to", self.findings())
+
+    def test_a_commented_out_attribute_is_ignored(self):
+        self._ivt("Somebody.Else", prefix="// ")
+        self.assertClean(self.findings())
+
+
 if __name__ == "__main__":
     unittest.main()

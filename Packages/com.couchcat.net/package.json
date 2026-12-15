@@ -13,6 +13,9 @@
     "com.unity.modules.ui": "1.0.0"
   },
   "couchcat": {
-    "tier": 1
+    "tier": 1,
+    "internalsVisibleTo": [
+      "CouchCat.Net.Mirror"
+    ]
   }
 }

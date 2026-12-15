@@ -20,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from cs_source import line_of, strip
+from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, has_marker, line_of, scan, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"
@@ -370,6 +370,29 @@ def check_r4(ctx: Context, index: Index) -> None:
 
 
 # ---------------------------------------------------------------------------
+# InternalsVisibleTo
+# ---------------------------------------------------------------------------
+
+def check_internals_visible_to(ctx: Context, index: Index) -> None:
+    """InternalsVisibleTo may only name the package's own Tests/ and Editor/ assemblies, or an allow-listed one."""
+    for pkg in index.packages.values():
+        own = {a.name for a in index.asmdefs.values()
+               if a.package == pkg.name and (a.rel.startswith("Tests/") or a.rel.startswith("Editor/"))}
+        for cs in sorted(pkg.dir.rglob("*.cs")):
+            if unity_ignores(cs, pkg.dir):
+                continue
+            text = strip(cs.read_text(encoding="utf-8-sig"), keep_strings=True)
+            for m in IVT.finditer(text):
+                name = m.group(1).split(",")[0].strip()
+                if name in own or name in pkg.ivt_allow:
+                    continue
+                ctx.add("internals-visible-to", cs,
+                        f"InternalsVisibleTo(\"{name}\") is not one of this package's Tests/ or Editor/ assemblies. "
+                        'Prefer public API, or add it to "couchcat": {"internalsVisibleTo": [...]} in package.json '
+                        "with the reason in the PR.", line_of(text, m.start()))
+
+
+# ---------------------------------------------------------------------------
 # Running and reporting
 # ---------------------------------------------------------------------------
 
@@ -397,6 +420,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     check_r2(ctx, index)
     check_r3(ctx, index)
     check_r4(ctx, index)
+    check_internals_visible_to(ctx, index)
     return ctx.findings
 
 
