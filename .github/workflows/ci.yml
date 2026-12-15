@@ -6,6 +6,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -23,6 +26,19 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts/tests -v
       - name: Validate packages
         run: python3 .github/scripts/validate_packages.py
+
+  pr-size:
+    name: PR size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # on pull_request the checkout is the merge commit; HEAD^1 is the base tip
+      - name: Count runtime and docs lines
+        run: python3 .github/scripts/pr_size.py --base HEAD^1 --head HEAD
 
   unity-tests:
     name: Unity tests
