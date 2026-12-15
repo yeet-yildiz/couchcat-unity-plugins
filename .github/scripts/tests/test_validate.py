@@ -294,5 +294,41 @@ class CodePatterns(RepoTest):
         self.assertClean(self.run_findings())
 
 
+class PlayModePresence(RepoTest):
+    def _only_playmode(self):
+        return [f for f in self.findings() if f.check == "playmode-tests"]
+
+    def _drop_playmode(self):
+        base = self.root / BETA / "Tests"
+        for path in (base / "PlayMode").glob("*"):
+            path.unlink()
+        (base / "PlayMode").rmdir()
+        (base / "PlayMode.meta").unlink()
+
+    def test_a_package_without_a_playmode_assembly_is_flagged(self):
+        self._drop_playmode()
+        self.assertEqual(1, len(self._only_playmode()))
+
+    def test_an_editor_only_test_assembly_does_not_count(self):
+        edit_json(self.root, BETA + "/Tests/PlayMode/CouchCat.Beta.PlayModeTests.asmdef",
+                  lambda d: d.update({"includePlatforms": ["Editor"]}))
+        self.assertEqual(1, len(self._only_playmode()))
+
+    def test_an_assembly_without_the_test_runner_does_not_count(self):
+        edit_json(self.root, BETA + "/Tests/PlayMode/CouchCat.Beta.PlayModeTests.asmdef",
+                  lambda d: d["references"].remove("UnityEngine.TestRunner"))
+        self.assertEqual(1, len(self._only_playmode()))
+
+    def test_an_assembly_without_any_test_does_not_count(self):
+        (self.root / BETA / "Tests/PlayMode/BetaPlayModeTests.cs").write_text("class Empty {}\n", encoding="utf-8")
+        self.assertEqual(1, len(self._only_playmode()))
+
+    def test_a_package_without_runtime_code_needs_no_playmode_tests(self):
+        self._drop_playmode()
+        for path in (self.root / BETA / "Runtime").glob("*.cs*"):
+            path.unlink()
+        self.assertEqual([], self._only_playmode())
+
+
 if __name__ == "__main__":
     unittest.main()

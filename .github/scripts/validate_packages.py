@@ -426,6 +426,45 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
 
 
 # ---------------------------------------------------------------------------
+# PlayMode presence
+# ---------------------------------------------------------------------------
+
+TEST_ATTRIBUTE = re.compile(r"\[\s*(?:UnityTest|Test)\b")
+
+
+def has_playmode_tests(index: Index, pkg: Package) -> bool:
+    """A test assembly that runs in play mode (all platforms) and holds at least one [Test] or [UnityTest]."""
+    for asm in index.asmdefs.values():
+        if asm.package != pkg.name or not asm.is_test:
+            continue
+        data = asm.data
+        if data.get("includePlatforms"):
+            continue
+        if "UnityEngine.TestRunner" not in data.get("references", []):
+            continue
+        if "UNITY_INCLUDE_TESTS" not in data.get("defineConstraints", []):
+            continue
+        for cs in asm.path.parent.rglob("*.cs"):
+            nested = [a for a in asm.path.parent.rglob("*.asmdef") if a != asm.path and a.parent in cs.parents]
+            if nested:
+                continue  # belongs to a nested assembly
+            if TEST_ATTRIBUTE.search(strip(cs.read_text(encoding="utf-8-sig"))):
+                return True
+    return False
+
+
+def check_playmode_tests(ctx: Context, index: Index) -> None:
+    for pkg in index.packages.values():
+        runtime = pkg.dir / "Runtime"
+        if not runtime.is_dir() or not any(not unity_ignores(p, pkg.dir) for p in runtime.rglob("*.cs")):
+            continue
+        if not has_playmode_tests(index, pkg):
+            ctx.add("playmode-tests", pkg.dir / "package.json",
+                    "has Runtime code but no PlayMode test assembly with a test. Create one with "
+                    f"`python scripts/new_package.py add-playmode {pkg.name}`, then write real tests.")
+
+
+# ---------------------------------------------------------------------------
 # Running and reporting
 # ---------------------------------------------------------------------------
 
@@ -455,6 +494,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     check_r4(ctx, index)
     check_internals_visible_to(ctx, index)
     check_code_patterns(ctx, index)
+    check_playmode_tests(ctx, index)
     return ctx.findings
 
 
