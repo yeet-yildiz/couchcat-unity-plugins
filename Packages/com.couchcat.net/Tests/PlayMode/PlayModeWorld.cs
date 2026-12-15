@@ -53,6 +53,11 @@ namespace CouchCat.Net.Tests
     /// Adds an empty scene to the build settings for the tests that load one, and removes it
     /// afterwards. <see cref="LocalSceneFlow"/> only loads scenes in the build settings.
     /// </summary>
+    /// <remarks>
+    /// A run that crashes before <see cref="Cleanup"/> leaves the scene asset and its build
+    /// settings entry in the project that ran the tests. The next run's <see cref="Setup"/>
+    /// removes both first, so leftovers never pile up, and its <see cref="Cleanup"/> removes them.
+    /// </remarks>
     public sealed class TestSceneInBuildSettings : IPrebuildSetup, IPostBuildCleanup
     {
         public const string Name = "CouchCatNetPlayModeTestScene";
@@ -61,6 +66,7 @@ namespace CouchCat.Net.Tests
         public void Setup()
         {
 #if UNITY_EDITOR
+            Cleanup(); // leftovers from a crashed run
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             EditorSceneManager.SaveScene(scene, Path);
             EditorSceneManager.CloseScene(scene, true);
@@ -76,9 +82,8 @@ namespace CouchCat.Net.Tests
         {
 #if UNITY_EDITOR
             var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
-            scenes.RemoveAll(s => s.path == Path);
-            EditorBuildSettings.scenes = scenes.ToArray();
-            AssetDatabase.DeleteAsset(Path);
+            if (scenes.RemoveAll(s => s.path == Path) > 0) EditorBuildSettings.scenes = scenes.ToArray();
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(Path) != null) AssetDatabase.DeleteAsset(Path);
 #endif
         }
     }

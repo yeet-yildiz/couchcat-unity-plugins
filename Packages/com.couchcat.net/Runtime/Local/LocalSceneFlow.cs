@@ -13,7 +13,10 @@ namespace CouchCat.Net.Local
     /// <see cref="LoadScene"/> while another is in progress logs an error and does nothing.</para>
     /// <para>If the session is left while a scene loads, the load still finishes and
     /// <see cref="CurrentScene"/> names it, but <see cref="SceneLoaded"/> isn't raised: its handlers
-    /// would set up a session that no longer exists.</para>
+    /// would set up a session that no longer exists. That holds even if a new session starts
+    /// before the load finishes: the new session never gets <see cref="SceneLoaded"/> for it. A
+    /// new session that may start mid-load should check <see cref="IsLoading"/>, and wait or call
+    /// <see cref="LoadScene"/> again once it is false.</para>
     /// </remarks>
     public sealed class LocalSceneFlow : ISceneFlow, IDisposable
     {
