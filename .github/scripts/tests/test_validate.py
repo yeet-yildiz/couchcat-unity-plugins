@@ -224,5 +224,75 @@ class InternalsVisibleTo(RepoTest):
         self.assertClean(self.findings())
 
 
+def runtime_file(self, package, name, body):
+    return write(self.root, f"Packages/com.couchcat.{package}/Runtime/{name}", body)
+
+
+class CodePatterns(RepoTest):
+    def run_findings(self, **kw):
+        return self.findings(all_fail_config(timeSourcePackages=kw.pop("sources", [])))
+
+    # unguarded-invoke
+    def test_unguarded_invoke_is_flagged_with_its_line(self):
+        runtime_file(self, "beta", "Bad.cs", "using System;\nclass Bad {\n  event Action E;\n  void F() { E?.Invoke(); }\n}\n")
+        found = self.run_findings()
+        self.assertOnly("unguarded-invoke", found)
+        self.assertEqual(4, found[0].line)
+
+    def test_marker_on_the_same_line_or_the_line_above_is_fine(self):
+        runtime_file(self, "beta", "A.cs", "class A { void F() { E?.Invoke(); // unguarded: only one subscriber\n } }\n")
+        runtime_file(self, "beta", "B.cs", "class B {\n  // unguarded: only one subscriber\n  void F() { E?.Invoke(); }\n}\n")
+        self.assertClean(self.run_findings())
+
+    def test_invoke_in_a_string_or_comment_is_ignored(self):
+        runtime_file(self, "beta", "C.cs", 'class C { string s = "E?.Invoke()"; /* E?.Invoke() */ }\n')
+        self.assertClean(self.run_findings())
+
+    def test_tests_runtime_folder_is_not_scanned(self):
+        write(self.root, BETA + "/Tests/Runtime/Support.asmdef", '{"name": "CouchCat.Beta.TestSupport"}')
+        write(self.root, BETA + "/Tests/Runtime/Support.cs", "class S { void F() { E?.Invoke(); } }\n")
+        self.assertClean(self.run_findings())
+
+    def test_invoke_split_over_two_lines_is_flagged_at_the_first(self):
+        runtime_file(self, "beta", "D.cs", "class D {\n  void F() { Changed?\n     .Invoke(); }\n}\n")
+        found = self.run_findings()
+        self.assertEqual([2], [f.line for f in found])
+
+    # find
+    def test_find_object_of_type_is_flagged_unless_marked(self):
+        runtime_file(self, "beta", "F.cs", "class F { void A() { Object.FindObjectOfType<F>(); } }\n")
+        self.assertOnly("find", self.run_findings())
+        runtime_file(self, "beta", "F.cs", "class F { void A() { Object.FindObjectOfType<F>(); // find: editor tool\n } }\n")
+        self.assertClean(self.run_findings())
+
+    def test_unrelated_find_methods_are_fine(self):
+        runtime_file(self, "beta", "G.cs", "class G { void A() { list.Find(x); FindProblems(e); } }\n")
+        self.assertClean(self.run_findings())
+
+    # determinism
+    def test_deterministic_package_rejects_random_even_with_a_marker(self):
+        runtime_file(self, "alpha", "R.cs", "class R { int A() => UnityEngine.Random.Range(0, 3); // time-source: nope\n }\n")
+        self.assertOnly("determinism", self.run_findings())
+
+    def test_deterministic_package_rejects_clocks_and_coroutines(self):
+        runtime_file(self, "alpha", "T.cs", "class T { float A() => Time.time; void B() { StartCoroutine(null); } }\n")
+        self.assertEqual(2, len([f for f in self.run_findings() if f.check == "determinism"]))
+
+    def test_time_settings_are_allowed_in_a_deterministic_package(self):
+        runtime_file(self, "alpha", "S.cs", "class S { void A() { Time.timeScale = 0; Time.fixedDeltaTime = 0.02f; } }\n")
+        self.assertClean(self.run_findings())
+
+    def test_time_source_package_needs_the_marker(self):
+        runtime_file(self, "beta", "Clock.cs", "class Clock { double Now => Time.unscaledTimeAsDouble; }\n")
+        self.assertOnly("determinism", self.run_findings(sources=["com.couchcat.beta"]))
+        runtime_file(self, "beta", "Clock.cs",
+                     "class Clock { double Now => Time.unscaledTimeAsDouble; // time-source: real time by design\n }\n")
+        self.assertClean(self.run_findings(sources=["com.couchcat.beta"]))
+
+    def test_other_packages_are_not_scanned_for_determinism(self):
+        runtime_file(self, "beta", "Free.cs", "class Free { float A() => Time.time + UnityEngine.Random.value; }\n")
+        self.assertClean(self.run_findings())
+
+
 if __name__ == "__main__":
     unittest.main()

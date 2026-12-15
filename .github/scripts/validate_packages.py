@@ -393,6 +393,39 @@ def check_internals_visible_to(ctx: Context, index: Index) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Code patterns (package-root Runtime/ only; see cs_source.py for what they can't see)
+# ---------------------------------------------------------------------------
+
+def check_code_patterns(ctx: Context, index: Index) -> None:
+    time_sources = set(ctx.config.get("timeSourcePackages", []))
+    for pkg in index.packages.values():
+        runtime = pkg.dir / "Runtime"
+        if not runtime.is_dir():
+            continue
+        determinism_marker = "time-source" if pkg.name in time_sources else None
+        scan_determinism = pkg.deterministic or pkg.name in time_sources
+        for cs in sorted(runtime.rglob("*.cs")):
+            if unity_ignores(cs, pkg.dir):
+                continue
+            text = cs.read_text(encoding="utf-8-sig")
+            for line, _ in scan(text, UNGUARDED_INVOKE, "unguarded"):
+                ctx.add("unguarded-invoke", cs,
+                        "`?.Invoke(` lets one throwing subscriber stop the others. Raise the event through SafeEvents "
+                        "(or SafeEvent<T> once it exists), or explain with `// unguarded: <reason>`.", line)
+            for line, hit in scan(text, FIND, "find"):
+                ctx.add("find", cs, f"`{hit}` looks things up by search. Pass the dependency in, "
+                        "or explain with `// find: <reason>`.", line)
+            if scan_determinism:
+                for kind, pattern in DETERMINISM:
+                    for line, hit in scan(text, pattern, determinism_marker):
+                        how = ("Authority logic must be reproducible: use NetRandom, IGameClock and timers, not "
+                               "engine or system clocks, random or coroutines.")
+                        if determinism_marker:
+                            how = f"Use IGameClock instead, or mark a real time source with `// {determinism_marker}: <reason>`."
+                        ctx.add("determinism", cs, f"`{hit}` ({kind}). {how}", line)
+
+
+# ---------------------------------------------------------------------------
 # Running and reporting
 # ---------------------------------------------------------------------------
 
@@ -421,6 +454,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     check_r3(ctx, index)
     check_r4(ctx, index)
     check_internals_visible_to(ctx, index)
+    check_code_patterns(ctx, index)
     return ctx.findings
 
 
