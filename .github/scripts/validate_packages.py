@@ -20,6 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import doc_links
 from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, has_marker, line_of, scan, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
@@ -464,6 +465,12 @@ def check_playmode_tests(ctx: Context, index: Index) -> None:
                     f"`python scripts/new_package.py add-playmode {pkg.name}`, then write real tests.")
 
 
+def check_doc_links(ctx: Context) -> None:
+    exclude = ctx.config.get("docLinks", {}).get("exclude", [])
+    for md, line, msg in doc_links.check(ctx.root, exclude):
+        ctx.add("doc-links", md, msg, line)
+
+
 # ---------------------------------------------------------------------------
 # Running and reporting
 # ---------------------------------------------------------------------------
@@ -495,6 +502,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     check_internals_visible_to(ctx, index)
     check_code_patterns(ctx, index)
     check_playmode_tests(ctx, index)
+    check_doc_links(ctx)
     return ctx.findings
 
 
