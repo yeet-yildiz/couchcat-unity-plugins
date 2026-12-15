@@ -2,7 +2,7 @@
 
 Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding networking, players, split screen, input and interaction from scratch.
 
-Status: `com.couchcat.net` interfaces are in review. Nothing is implemented yet.
+Status: `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
 
 ---
 
@@ -35,12 +35,15 @@ couchcat-unity-plugins/
     (next) com.couchcat.net.mirror
     (later) com.couchcat.input, com.couchcat.interaction
   docs/NETWORK-INTERFACES.md    design and rationale for com.couchcat.net
+  docs/game-repo/AGENTS.md      rules to copy into a game repo
+  scripts/                      run-tests (EditMode + PlayMode), new_package.py
+  AGENTS.md, CLAUDE.md          rules for agents working in this repo
   Sandbox/                      local Unity 6000.3.23f1 project, git-ignored
   .github/                      CI workflow and scripts
   SYSTEMS.md
 ```
 
-Each plugin has its own asmdef so dependencies stay explicit. No plugin except `net.mirror` may reference Mirror (CI checks this). Packages installed from git are read-only, so `.meta` files must be committed.
+Each plugin has its own asmdef so dependencies stay explicit. No plugin except `net.mirror` may reference Mirror (CI checks this, along with the other dependency rules in [AGENTS.md](AGENTS.md)). Packages installed from git are read-only, so `.meta` files must be committed.
 
 ### Installing in a game
 
@@ -121,7 +124,7 @@ Looking is local. Effects run on the authority.
 - [x] GitHub org and repo name: `yeet-yildiz/couchcat-unity-plugins`
 - [x] How Mirror is installed in Blackjack Mayhem: copied into `Assets/Mirror`
 - [x] Which members `IGamePlayer` has: see `com.couchcat.net`
-- [ ] Versioning: one tag per release for all packages together (`v0.1.0`), or separate tags per package?
+- [x] Versioning: one repo-wide tag `vX.Y.Z`, and every package version equal to it (issue #10)
 - [ ] Networking open questions: see [docs/NETWORK-INTERFACES.md](docs/NETWORK-INTERFACES.md#open-questions)
 
 ---
