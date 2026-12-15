@@ -18,3 +18,6 @@ Thumbs.db
 
 # Local test results
 /TestResults/
+
+# Python
+__pycache__/

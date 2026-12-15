@@ -394,5 +394,21 @@ class ReleaseRules(RepoTest):
         self.assertTrue(found and all(f.level == "fail" for f in found))
 
 
+class ReleaseTagCli(RepoTest):
+    def _cli(self, tag):
+        return subprocess.run([sys.executable, str(SCRIPTS / "validate_packages.py"), "--root", str(self.root),
+                               "--release-tag", tag], capture_output=True, text=True)
+
+    def test_a_matching_tag_exits_0(self):
+        for pkg in ("alpha", "beta"):
+            (self.root / f"Packages/com.couchcat.{pkg}/CHANGELOG.md").write_text("## [0.1.0]\n", encoding="utf-8")
+        self.assertEqual(0, self._cli("v0.1.0").returncode)
+
+    def test_a_per_package_tag_exits_1_with_an_error_annotation(self):
+        result = self._cli("com.couchcat.alpha@0.1.0")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("::error", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

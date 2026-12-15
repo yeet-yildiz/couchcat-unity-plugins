@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import doc_links
-from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, has_marker, line_of, scan, strip
+from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, line_of, scan, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"

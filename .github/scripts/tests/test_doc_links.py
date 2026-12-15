@@ -1,6 +1,6 @@
 import unittest
 
-from helpers import RepoTest, all_fail_config, write
+from helpers import RepoTest, write
 import doc_links
 
 
