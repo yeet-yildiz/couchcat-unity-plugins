@@ -330,5 +330,69 @@ class PlayModePresence(RepoTest):
         self.assertEqual([], self._only_playmode())
 
 
+class ReleaseRules(RepoTest):
+    # lockstep
+    def test_version_mismatch(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d.update({"version": "0.2.0"}))
+        found = self.findings()
+        self.assertIn("lockstep", ids(found))
+
+    def test_dependency_version_mismatch(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d["dependencies"].update({"com.couchcat.alpha": "0.0.9"}))
+        found = self.findings()
+        self.assertOnly("lockstep", found)
+        self.assertIn("repo version is 0.1.0", found[0].msg)
+
+    # changelog
+    def test_missing_changelog(self):
+        (self.root / ALPHA / "CHANGELOG.md").unlink()
+        (self.root / ALPHA / "CHANGELOG.md.meta").unlink()
+        self.assertOnly("changelog", self.findings())
+
+    def test_changelog_without_a_matching_heading(self):
+        (self.root / ALPHA / "CHANGELOG.md").write_text("# Changelog\n\n## [9.9.9]\n", encoding="utf-8")
+        self.assertOnly("changelog", self.findings())
+
+    def test_changelog_with_the_current_version_heading_is_fine(self):
+        (self.root / ALPHA / "CHANGELOG.md").write_text("# Changelog\n\n## [0.1.0] - 2026-12-15\n", encoding="utf-8")
+        self.assertClean(self.findings())
+
+    # unity-version
+    def test_unity_version_must_match_ci(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d.update({"unity": "6000.1"}))
+        self.assertOnly("unity-version", self.findings())
+
+    def test_unity_version_is_skipped_without_a_ci_file(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d.update({"unity": "6000.1"}))
+        self.assertClean(self.findings(unity_mm=None))
+
+    # release tags
+    def test_matching_tag_is_fine(self):
+        (self.root / ALPHA / "CHANGELOG.md").write_text("## [0.1.0]\n", encoding="utf-8")
+        (self.root / BETA / "CHANGELOG.md").write_text("## [0.1.0]\n", encoding="utf-8")
+        self.assertClean(self.findings(release_tag="v0.1.0"))
+
+    def test_tag_that_does_not_match_the_versions(self):
+        found = self.findings(release_tag="v0.2.0")
+        self.assertEqual({"release-tag"}, ids(found))
+        self.assertTrue(all("does not match tag" in f.msg or "has no `## [0.2.0]`" in f.msg for f in found))
+
+    def test_per_package_tag_is_rejected(self):
+        found = self.findings(release_tag="com.couchcat.net@0.1.0")
+        self.assertEqual({"release-tag"}, ids(found))
+        self.assertIn("one tag for the whole repo", found[0].msg)
+
+    def test_tag_needs_a_changelog_heading_for_the_version(self):
+        found = self.findings(release_tag="v0.1.0")  # fixtures only have [Unreleased]
+        self.assertEqual({"release-tag"}, ids(found))
+        self.assertEqual(2, len(found))
+
+    def test_release_tag_is_always_an_error_even_when_everything_else_is_warn(self):
+        config = all_fail_config()
+        config["levels"] = {k: "warn" for k in config["levels"]}
+        found = self.findings(config, release_tag="v9.9.9")
+        self.assertTrue(found and all(f.level == "fail" for f in found))
+
+
 if __name__ == "__main__":
     unittest.main()

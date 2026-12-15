@@ -472,6 +472,62 @@ def check_doc_links(ctx: Context) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Release rules
+# ---------------------------------------------------------------------------
+
+TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+
+
+def changelog_headings(pkg: Package) -> set[str] | None:
+    path = pkg.dir / "CHANGELOG.md"
+    if not path.is_file():
+        return None
+    return {m.group(1) for m in re.finditer(r"^##\s*\[([^\]]+)\]", path.read_text(encoding="utf-8-sig"), re.M)}
+
+
+def check_release_rules(ctx: Context, index: Index) -> None:
+    packages = list(index.packages.values())
+    if not packages:
+        return
+    # Lockstep: one repo-wide version, so a tag means the same thing for every package.
+    versions = [p.version for p in packages if p.version]
+    if versions:
+        common = max(sorted(set(versions)), key=versions.count)
+        for pkg in packages:
+            manifest_path = pkg.dir / "package.json"
+            if pkg.version and pkg.version != common:
+                ctx.add("lockstep", manifest_path, f"version {pkg.version} differs from the other packages ({common})")
+            for dep in pkg.deps:
+                wanted = pkg.manifest["dependencies"][dep]
+                if wanted != common:
+                    ctx.add("lockstep", manifest_path, f"depends on {dep} {wanted}, but the repo version is {common}")
+    for pkg in packages:
+        headings = changelog_headings(pkg)
+        if headings is None:
+            ctx.add("changelog", pkg.dir, "missing CHANGELOG.md")
+        elif "Unreleased" not in headings and pkg.version not in headings:
+            ctx.add("changelog", pkg.dir / "CHANGELOG.md",
+                    f"needs a `## [Unreleased]` or `## [{pkg.version}]` heading")
+        if ctx.unity_mm and pkg.manifest.get("unity") != ctx.unity_mm:
+            ctx.add("unity-version", pkg.dir / "package.json",
+                    f'"unity" is {pkg.manifest.get("unity")!r}, but CI tests Unity {ctx.unity_mm}')
+
+    if ctx.release_tag is not None:
+        m = TAG_RE.match(ctx.release_tag)
+        if not m:
+            ctx.add("release-tag", "package.json",
+                    f"tag '{ctx.release_tag}' must look like v1.2.3: one tag for the whole repo, not per package")
+            return
+        version = m.group(1)
+        for pkg in packages:
+            if pkg.version != version:
+                ctx.add("release-tag", pkg.dir / "package.json", f"version {pkg.version} does not match tag {ctx.release_tag}")
+            headings = changelog_headings(pkg)
+            if headings is not None and version not in headings:
+                ctx.add("release-tag", pkg.dir / "CHANGELOG.md", f"has no `## [{version}]` heading for this release")
+
+
+# ---------------------------------------------------------------------------
 # Running and reporting
 # ---------------------------------------------------------------------------
 
@@ -503,6 +559,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     check_code_patterns(ctx, index)
     check_playmode_tests(ctx, index)
     check_doc_links(ctx)
+    check_release_rules(ctx, index)
     return ctx.findings
 
 
