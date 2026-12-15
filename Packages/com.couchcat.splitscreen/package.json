@@ -9,5 +9,8 @@
   },
   "dependencies": {
     "com.couchcat.net": "0.1.0"
+  },
+  "couchcat": {
+    "tier": 3
   }
 }

@@ -48,8 +48,8 @@ def _meta(path, folder=False):
 def edit_json(root, rel, fn):
     path = Path(root) / rel
     data = json.loads(path.read_text(encoding="utf-8"))
-    result = fn(data)
-    path.write_text(json.dumps(data if result is None else result, indent=2) + "\n", encoding="utf-8", newline="\n")
+    fn(data)  # fn mutates the data in place; its return value is ignored
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def run(root, config=None, **kwargs):

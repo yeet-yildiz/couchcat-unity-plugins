@@ -20,6 +20,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from cs_source import line_of, strip
+
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"
 REQUIRED_FIELDS = ("name", "version", "unity", "displayName")
@@ -168,14 +170,203 @@ def check_package(ctx: Context, pkg: Path, local_names: set[str]) -> None:
             ctx.add("meta", meta, "orphaned .meta file")
 
     for asmdef_path in sorted(pkg.rglob("*.asmdef")):
-        asmdef = ctx.load_json(asmdef_path)
-        if asmdef is None:
+        ctx.load_json(asmdef_path)  # reports invalid JSON
+
+
+# ---------------------------------------------------------------------------
+# Package and assembly index
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Package:
+    name: str
+    dir: Path
+    manifest: dict
+    tier: object  # 0..3, "provider", or None when missing/invalid
+    deterministic: bool
+    ivt_allow: list
+    version: str | None
+    deps: list  # in-repo com.couchcat.* dependencies
+
+
+@dataclass
+class Asmdef:
+    name: str
+    package: str
+    path: Path
+    rel: str  # path inside the package, with forward slashes
+    data: dict
+
+    @property
+    def is_test(self) -> bool:
+        return self.rel.startswith("Tests/")
+
+
+class Index:
+    def __init__(self, ctx: Context, package_dirs: list[Path]):
+        self.packages: dict[str, Package] = {}
+        self.asmdefs: dict[str, Asmdef] = {}
+        self.by_guid: dict[str, Asmdef] = {}
+        local = {d.name for d in package_dirs}
+        for pkg in package_dirs:
+            manifest_path = pkg / "package.json"
+            if not manifest_path.is_file():
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            except (OSError, json.JSONDecodeError):
+                continue  # already reported by check_package
+            couch = manifest.get("couchcat") if isinstance(manifest.get("couchcat"), dict) else {}
+            tier = couch.get("tier")
+            if not (tier == "provider" or (isinstance(tier, int) and not isinstance(tier, bool) and 0 <= tier <= 3)):
+                tier = None
+            deps = [d for d in manifest.get("dependencies", {}) if d in local]
+            self.packages[pkg.name] = Package(pkg.name, pkg, manifest, tier, bool(couch.get("deterministic")),
+                                              list(couch.get("internalsVisibleTo", [])), manifest.get("version"), deps)
+            for path in sorted(pkg.rglob("*.asmdef")):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8-sig"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                asm = Asmdef(data.get("name", path.stem), pkg.name, path, path.relative_to(pkg).as_posix(), data)
+                self.asmdefs[asm.name] = asm
+                meta = path.with_name(path.name + ".meta")
+                if meta.is_file():
+                    m = re.search(r"^guid:\s*([0-9a-fA-F]+)", meta.read_text(encoding="utf-8"), re.M)
+                    if m:
+                        self.by_guid[m.group(1).lower()] = asm
+
+    def resolve(self, ref: str) -> Asmdef | None:
+        if ref.startswith("GUID:"):
+            return self.by_guid.get(ref[5:].lower())
+        return self.asmdefs.get(ref)
+
+    def refs(self, asm: Asmdef):
+        """Yields (reference text, resolved asmdef or None) for an asmdef's references."""
+        for ref in asm.data.get("references", []):
+            yield ref, self.resolve(ref)
+
+
+def is_provider(pkg: Package) -> bool:
+    return pkg.tier == "provider"
+
+
+def find_cycles(graph: dict[str, list[str]]) -> list[list[str]]:
+    """Depth-first search with white/grey/black colouring. Returns each back-edge cycle once."""
+    color: dict[str, int] = {}
+    cycles = []
+
+    def visit(node: str, stack: list[str]) -> None:
+        color[node] = 1
+        stack.append(node)
+        for nxt in graph.get(node, []):
+            if color.get(nxt, 0) == 0:
+                visit(nxt, stack)
+            elif color[nxt] == 1:
+                cycles.append(stack[stack.index(nxt):] + [nxt])
+        stack.pop()
+        color[node] = 2
+
+    for node in sorted(graph):
+        if color.get(node, 0) == 0:
+            visit(node, [])
+    return cycles
+
+
+# ---------------------------------------------------------------------------
+# R1-R4: the package graph
+# ---------------------------------------------------------------------------
+
+def check_r1(ctx: Context, index: Index) -> None:
+    packages = {n: sorted(p.deps) for n, p in index.packages.items()}
+    for cycle in find_cycles(packages):
+        ctx.add("R1-cycles", index.packages[cycle[0]].dir / "package.json",
+                "packages depend on each other in a cycle: " + " -> ".join(cycle))
+    assemblies = {}
+    for asm in index.asmdefs.values():
+        assemblies[asm.name] = sorted({r.name for _, r in index.refs(asm) if r is not None})
+    for cycle in find_cycles(assemblies):
+        ctx.add("R1-cycles", index.asmdefs[cycle[0]].path,
+                "assemblies reference each other in a cycle: " + " -> ".join(cycle))
+
+
+def check_r2(ctx: Context, index: Index) -> None:
+    for pkg in index.packages.values():
+        manifest_path = pkg.dir / "package.json"
+        if pkg.tier is None:
+            ctx.add("R2-tiers", manifest_path,
+                    'missing or invalid "couchcat": {"tier": ...} (0 to 3, or "provider")')
             continue
-        if pkg.name != MIRROR_PACKAGE:
-            for ref in asmdef.get("references", []):
-                if ref == "Mirror" or ref.startswith("Mirror."):
-                    ctx.add("R4-third-party", asmdef_path,
-                            f"references '{ref}'; only {MIRROR_PACKAGE} may depend on Mirror")
+        for dep_name in pkg.deps:
+            dep = index.packages.get(dep_name)
+            if dep is None:
+                continue  # no readable package.json; reported separately
+            if is_provider(dep):
+                ctx.add("R2-tiers", manifest_path, f"depends on provider package '{dep_name}'; nothing may depend on a provider")
+            elif is_provider(pkg):
+                continue  # a provider may depend on any non-provider
+            elif dep.tier is None:
+                continue  # reported on the dependency itself
+            elif dep.tier >= pkg.tier:
+                ctx.add("R2-tiers", manifest_path,
+                        f"tier {pkg.tier} package depends on '{dep_name}' of tier {dep.tier}; "
+                        "dependencies must be of a strictly lower tier")
+
+
+def check_r3(ctx: Context, index: Index) -> None:
+    for pkg in index.packages.values():
+        declared = set(pkg.deps)
+        used: dict[str, Asmdef] = {}
+        for asm in (a for a in index.asmdefs.values() if a.package == pkg.name):
+            for ref, target in index.refs(asm):
+                if target is None:
+                    if ref.startswith("CouchCat."):
+                        ctx.add("R3-asmdef-deps", asm.path, f"references '{ref}', which is not an assembly in this repo")
+                    continue
+                if target.package == pkg.name:
+                    continue
+                if asm.is_test:
+                    if target.package not in declared:
+                        ctx.add("R3-asmdef-deps", asm.path,
+                                f"test assembly references '{ref}' of '{target.package}', which '{pkg.name}' does not declare")
+                else:
+                    used.setdefault(target.package, asm)
+        for dep, asm in sorted(used.items()):
+            if dep not in declared:
+                ctx.add("R3-asmdef-deps", asm.path, f"references '{dep}', which is not in package.json dependencies")
+        for dep in sorted(declared - set(used)):
+            ctx.add("R3-asmdef-deps", pkg.dir / "package.json",
+                    f"declares '{dep}' but no runtime or editor assembly references it")
+        for cs in sorted(pkg.dir.rglob("*.cs")):
+            if unity_ignores(cs, pkg.dir):
+                continue
+            folder = cs.parent
+            while True:
+                if any(folder.glob("*.asmdef")) or any(folder.glob("*.asmref")):
+                    break
+                if folder == pkg.dir:
+                    ctx.add("R3-asmdef-deps", cs, "C# file is not under any .asmdef or .asmref in this package")
+                    break
+                folder = folder.parent
+
+
+def check_r4(ctx: Context, index: Index) -> None:
+    for asm in index.asmdefs.values():
+        for ref in asm.data.get("references", []) + asm.data.get("precompiledReferences", []):
+            if (re.match(r"^Mirror($|\.)", ref) or re.match(r"^Mirror.*\.dll$", ref)) and asm.package != MIRROR_PACKAGE:
+                ctx.add("R4-third-party", asm.path, f"references '{ref}'; only {MIRROR_PACKAGE} may depend on Mirror")
+            if re.search(r"(?i)facepunch", ref) and not asm.package.endswith(".steam"):
+                ctx.add("R4-third-party", asm.path, f"references '{ref}'; only *.steam packages may depend on Facepunch")
+    for pkg in index.packages.values():
+        for cs in sorted(pkg.dir.rglob("*.cs")):
+            if unity_ignores(cs, pkg.dir):
+                continue
+            text = strip(cs.read_text(encoding="utf-8-sig"))
+            for m in re.finditer(r"^\s*using\s+(Mirror|Steamworks)\b", text, re.M):
+                allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
+                if not allowed:
+                    ctx.add("R4-third-party", cs, f"'using {m.group(1)}' outside the package allowed to use it",
+                            line_of(text, m.start()))
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +392,11 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     names = {p.name for p in packages}
     for pkg in packages:
         check_package(ctx, pkg, names)
+    index = Index(ctx, packages)
+    check_r1(ctx, index)
+    check_r2(ctx, index)
+    check_r3(ctx, index)
+    check_r4(ctx, index)
     return ctx.findings
 
 

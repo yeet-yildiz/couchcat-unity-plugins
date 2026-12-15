@@ -17,7 +17,7 @@ class Baseline(RepoTest):
     def test_missing_package_json_is_an_error(self):
         (self.root / ALPHA / "package.json").unlink()
         (self.root / ALPHA / "package.json.meta").unlink()
-        self.assertOnly("manifest", self.findings())
+        self.assertIn("manifest", ids(self.findings()))  # dependents also report the missing assembly
 
     def test_missing_meta_is_an_error(self):
         (self.root / ALPHA / "README.md.meta").unlink()
@@ -83,6 +83,110 @@ class Levels(RepoTest):
     def test_the_real_config_is_valid(self):
         _, problems = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
         self.assertEqual([], problems)
+
+
+class DependencyRules(RepoTest):
+    def _beta_depends_on(self, extra_ref=None):
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef",
+                  lambda d: d["references"].append(extra_ref) if extra_ref else None)
+
+    # R1
+    def test_r1_package_cycle(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d["dependencies"].update({"com.couchcat.beta": "0.1.0"}))
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d["couchcat"].update({"tier": 2}))
+        self.assertIn("R1-cycles", ids(self.findings()))
+
+    def test_r1_assembly_cycle(self):
+        edit_json(self.root, ALPHA + "/Runtime/CouchCat.Alpha.asmdef", lambda d: d["references"].append("CouchCat.Beta"))
+        found = self.findings()
+        self.assertIn("R1-cycles", ids(found))
+        self.assertTrue(any("CouchCat.Alpha -> CouchCat.Beta -> CouchCat.Alpha" in f.msg for f in found))
+
+    # R2
+    def test_r2_missing_tier(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d.pop("couchcat"))
+        self.assertOnly("R2-tiers", self.findings())
+
+    def test_r2_invalid_tier(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d["couchcat"].update({"tier": "x"}))
+        self.assertOnly("R2-tiers", self.findings())
+
+    def test_r2_dependency_of_equal_tier(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d["couchcat"].update({"tier": 1}))
+        self.assertOnly("R2-tiers", self.findings())
+
+    def test_r2_dependency_on_a_provider(self):
+        edit_json(self.root, ALPHA + "/package.json", lambda d: d["couchcat"].update({"tier": "provider"}))
+        self.assertOnly("R2-tiers", self.findings())
+
+    def test_r2_provider_may_depend_on_lower_tiers(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d["couchcat"].update({"tier": "provider"}))
+        self.assertClean(self.findings())
+
+    # R3
+    def test_r3_undeclared_reference(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d["dependencies"].clear())
+        found = self.findings()
+        self.assertOnly("R3-asmdef-deps", found)
+        self.assertTrue(any("not in package.json dependencies" in f.msg for f in found))
+
+    def test_r3_declared_but_unused(self):
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef", lambda d: d["references"].clear())
+        found = self.findings()
+        self.assertOnly("R3-asmdef-deps", found)
+        self.assertTrue(any("declares 'com.couchcat.alpha'" in f.msg for f in found))
+
+    def test_r3_test_assembly_references_an_undeclared_package(self):
+        edit_json(self.root, ALPHA + "/Tests/Editor/CouchCat.Alpha.Tests.asmdef",
+                  lambda d: d["references"].append("CouchCat.Beta"))
+        found = self.findings()
+        self.assertTrue(any("does not declare" in f.msg for f in found), [f.msg for f in found])
+
+    def test_r3_unknown_couchcat_reference(self):
+        self._beta_depends_on("CouchCat.Ghost")
+        self.assertOnly("R3-asmdef-deps", self.findings())
+
+    def test_r3_guid_reference_resolves(self):
+        guid = next(line.split(":")[1].strip() for line in
+                    (self.root / ALPHA / "Runtime/CouchCat.Alpha.asmdef.meta").read_text().splitlines()
+                    if line.startswith("guid:"))
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef", lambda d: d.update({"references": ["GUID:" + guid]}))
+        self.assertClean(self.findings())
+
+    def test_r3_cs_file_outside_any_asmdef(self):
+        write(self.root, ALPHA + "/Loose/Loose.cs", "class Loose {}\n")
+        self.assertOnly("R3-asmdef-deps", self.findings())
+
+    # R4
+    def test_r4_mirror_reference_outside_the_mirror_package(self):
+        self._beta_depends_on("Mirror")
+        self.assertOnly("R4-third-party", self.findings())
+
+    def test_r4_facepunch_reference_outside_a_steam_package(self):
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef",
+                  lambda d: d["precompiledReferences"].append("Facepunch.Steamworks.Win64.dll"))
+        self.assertOnly("R4-third-party", self.findings())
+
+    def test_r4_using_mirror_in_source(self):
+        write(self.root, BETA + "/Runtime/UsesMirror.cs", "using Mirror;\nclass UsesMirror {}\n")
+        self.assertOnly("R4-third-party", self.findings())
+
+    def test_r4_using_mirror_in_a_comment_is_ignored(self):
+        write(self.root, BETA + "/Runtime/Doc.cs", "// using Mirror;\nclass Doc {}\n")
+        self.assertClean(self.findings())
+
+    def test_r4_mirror_and_facepunch_are_allowed_in_their_packages(self):
+        for name, ref in (("com.couchcat.net.mirror", "Mirror"), ("com.couchcat.platform.steam", "Facepunch.Steamworks.Win64.dll")):
+            base = f"Packages/{name}"
+            edit = ({"references": [ref]} if ref == "Mirror" else {"precompiledReferences": [ref]})
+            write(self.root, base + "/package.json", json.dumps(
+                {"name": name, "version": "0.1.0", "unity": "6000.3", "displayName": "x",
+                 "dependencies": {}, "couchcat": {"tier": "provider"}}))
+            write(self.root, base + "/CHANGELOG.md", "## [Unreleased]\n")
+            write(self.root, base + "/Runtime/Provider.asmdef", json.dumps({"name": "Provider." + ref[:3], **edit}))
+            write(self.root, base + "/Runtime/Provider.cs", "using " + ("Mirror" if ref == "Mirror" else "Steamworks") + ";\nclass P {}\n")
+        found = [f for f in self.findings() if f.check == "R4-third-party"]
+        self.assertEqual([], [vp.format_finding(f) for f in found])
 
 
 if __name__ == "__main__":
