@@ -1,0 +1,21 @@
+{
+  "levels": {
+    "R1-cycles": "warn",
+    "R2-tiers": "warn",
+    "R3-asmdef-deps": "warn",
+    "R4-third-party": "fail",
+    "internals-visible-to": "warn",
+    "unguarded-invoke": "warn",
+    "determinism": "warn",
+    "find": "warn",
+    "playmode-tests": "warn",
+    "doc-links": "warn",
+    "lockstep": "warn",
+    "changelog": "warn",
+    "unity-version": "warn",
+    "pr-size": "warn"
+  },
+  "timeSourcePackages": ["com.couchcat.net"],
+  "prSize": { "limit": 600 },
+  "docLinks": { "exclude": [".github/scripts/tests/fixtures"] }
+}

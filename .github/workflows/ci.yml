@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test the check scripts
+        run: python3 -m unittest discover -s .github/scripts/tests -v
       - name: Validate packages
         run: python3 .github/scripts/validate_packages.py
 
