@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TEST_FRAMEWORK = ("com.unity.test-framework", "1.5.1")
+TEST_FRAMEWORK = ("com.unity.test-framework", "1.6.0")
 
 
 def main() -> int:

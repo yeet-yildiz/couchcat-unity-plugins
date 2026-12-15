@@ -35,7 +35,7 @@ couchcat-unity-plugins/
     (next) com.couchcat.net.mirror
     (later) com.couchcat.input, com.couchcat.interaction
   docs/NETWORK-INTERFACES.md    design and rationale for com.couchcat.net
-  Sandbox/                      local Unity 6000.1.17f1 project, git-ignored
+  Sandbox/                      local Unity 6000.3.23f1 project, git-ignored
   .github/                      CI workflow and scripts
   SYSTEMS.md
 ```

@@ -17,4 +17,4 @@ Unity can't pull git dependencies automatically, so also add any plugins it depe
 ## Contributing
 
 - `main` is protected. Open an issue, work on a branch, open a PR. CI must pass before merging.
-- To test locally, create a Unity 6000.1.17f1 project in `Sandbox/` (git-ignored) and reference the plugins with `file:` paths, e.g. `"com.couchcat.net": "file:../../Packages/com.couchcat.net"`. Running `python .github/scripts/make_ci_project.py Sandbox 6000.1.17f1` sets this up with every plugin.
+- To test locally, create a Unity 6000.3.23f1 project in `Sandbox/` (git-ignored) and reference the plugins with `file:` paths, e.g. `"com.couchcat.net": "file:../../Packages/com.couchcat.net"`. Running `python .github/scripts/make_ci_project.py Sandbox 6000.3.23f1` sets this up with every plugin.
