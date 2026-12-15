@@ -116,6 +116,7 @@ jobs:
         package: ${{ fromJSON(needs.packages.outputs.list) }}
     permissions:
       contents: read
+      checks: write  # GameCI posts test results as a check run
     env:
       UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
       UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -149,6 +150,7 @@ jobs:
           unityVersion: ${{ env.UNITY_VERSION }}
           testMode: editmode
           artifactsPath: artifacts-only
+          checkName: Test Results (${{ matrix.package }})
 
       - uses: actions/upload-artifact@v4
         if: always()
