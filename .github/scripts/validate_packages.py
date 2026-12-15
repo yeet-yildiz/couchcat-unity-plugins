@@ -99,10 +99,17 @@ def load_config(path: Path) -> tuple[dict, list[str]]:
     except (OSError, json.JSONDecodeError) as e:
         return {"levels": {c: "fail" for c in CONFIGURABLE_CHECKS}}, [f"invalid JSON ({e})"]
     problems = []
+    if not isinstance(config, dict):
+        return {"levels": {c: "fail" for c in CONFIGURABLE_CHECKS}}, ["the top level must be a JSON object"]
     levels = config.get("levels")
     if not isinstance(levels, dict):
         problems.append("'levels' must be an object")
         levels = {}
+    config["levels"] = levels
+    for section in ("docLinks", "prSize"):
+        if section in config and not isinstance(config[section], dict):
+            problems.append(f"'{section}' must be an object")
+            config[section] = {}
     for check, level in levels.items():
         if check not in CONFIGURABLE_CHECKS:
             problems.append(f"unknown check id '{check}'")
@@ -114,7 +121,6 @@ def load_config(path: Path) -> tuple[dict, list[str]]:
     sources = config.get("timeSourcePackages", [])
     if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
         problems.append("'timeSourcePackages' must be a list of package names")
-    config.setdefault("levels", {})
     return config, problems
 
 
@@ -171,6 +177,8 @@ def check_package(ctx: Context, pkg: Path, local_names: set[str]) -> None:
             ctx.add("meta", meta, "orphaned .meta file")
 
     for asmdef_path in sorted(pkg.rglob("*.asmdef")):
+        if unity_ignores(asmdef_path, pkg):
+            continue
         ctx.load_json(asmdef_path)  # reports invalid JSON
 
 
@@ -225,6 +233,8 @@ class Index:
             self.packages[pkg.name] = Package(pkg.name, pkg, manifest, tier, bool(couch.get("deterministic")),
                                               list(couch.get("internalsVisibleTo", [])), manifest.get("version"), deps)
             for path in sorted(pkg.rglob("*.asmdef")):
+                if unity_ignores(path, pkg):
+                    continue  # Samples~, Documentation~ and hidden folders are never compiled
                 try:
                     data = json.loads(path.read_text(encoding="utf-8-sig"))
                 except (OSError, json.JSONDecodeError):
@@ -430,6 +440,7 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
 # PlayMode presence
 # ---------------------------------------------------------------------------
 
+TESTRUNNER_GUID = "27619889b8ba8c24980f49ee34dbb44a"  # UnityEngine.TestRunner, as the inspector writes it
 TEST_ATTRIBUTE = re.compile(r"\[\s*(?:UnityTest|Test)\b")
 
 
@@ -441,7 +452,8 @@ def has_playmode_tests(index: Index, pkg: Package) -> bool:
         data = asm.data
         if data.get("includePlatforms"):
             continue
-        if "UnityEngine.TestRunner" not in data.get("references", []):
+        refs = [r for r in data.get("references", []) if isinstance(r, str)]
+        if "UnityEngine.TestRunner" not in refs and f"guid:{TESTRUNNER_GUID}" not in (r.lower() for r in refs):
             continue
         if "UNITY_INCLUDE_TESTS" not in data.get("defineConstraints", []):
             continue

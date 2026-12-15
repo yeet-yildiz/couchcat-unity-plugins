@@ -27,7 +27,7 @@ done
 
 version="${version:-${UNITY_VERSION:-}}"
 if [ -z "$version" ]; then
-  version="$(sed -n 's/^ *UNITY_VERSION: *\([^ ]*\).*/\1/p' "$root/.github/workflows/ci.yml" | head -1)"
+  version="$(tr -d '\r' < "$root/.github/workflows/ci.yml" | sed -n 's/^ *UNITY_VERSION: *\([^ ]*\).*/\1/p' | head -1)"
 fi
 [ -n "$version" ] || { echo "Could not work out the Unity version. Pass --unity-version."; exit 2; }
 

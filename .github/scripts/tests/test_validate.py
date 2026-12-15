@@ -80,6 +80,27 @@ class Levels(RepoTest):
         for text in ("unknown check id 'made-up'", "level of 'find'", "missing check id 'pr-size'"):
             self.assertIn(text, result.stdout)
 
+    def _cli_with_config(self, text):
+        cfg = self.root / "checks.json"
+        cfg.write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, str(SCRIPTS / "validate_packages.py"), "--root", str(self.root),
+                               "--config", str(cfg)], capture_output=True, text=True)
+
+    def test_malformed_config_shapes_are_reported_not_crashes(self):
+        good = all_fail_config()
+        shapes = {
+            "levels is a list": {**good, "levels": []},
+            "top level is an array": [],
+            "docLinks is a list": {**good, "docLinks": []},
+            "prSize is a string": {**good, "prSize": "big"},
+        }
+        for name, shape in shapes.items():
+            with self.subTest(name):
+                result = self._cli_with_config(json.dumps(shape))
+                self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertRegex(result.stdout, "must be an? (JSON )?object")
+
     def test_the_real_config_is_valid(self):
         _, problems = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
         self.assertEqual([], problems)
@@ -294,6 +315,27 @@ class CodePatterns(RepoTest):
         self.assertClean(self.run_findings())
 
 
+class IgnoredFolders(RepoTest):
+    """Samples~, Documentation~ and hidden folders are never compiled by Unity, so they are never checked."""
+
+    def _sample(self, folder):
+        rel = f"{BETA}/{folder}/Demo/Sample.asmdef"
+        write(self.root, rel, json.dumps({"name": "CouchCat.Alpha", "references": ["Mirror"]}))
+
+    def test_a_sample_assembly_is_not_indexed_or_checked(self):
+        for folder in ("Samples~", "Documentation~", ".hidden"):
+            with self.subTest(folder):
+                self.setUp()
+                self._sample(folder)
+                self.assertClean(self.findings())
+
+    def test_a_sample_with_the_same_name_does_not_replace_the_real_assembly(self):
+        self._sample("Samples~")
+        ctx = vp.Context(self.root, all_fail_config(), "6000.3", None)
+        index = vp.Index(ctx, sorted((self.root / "Packages").iterdir()))
+        self.assertEqual("com.couchcat.alpha", index.asmdefs["CouchCat.Alpha"].package)
+
+
 class PlayModePresence(RepoTest):
     def _only_playmode(self):
         return [f for f in self.findings() if f.check == "playmode-tests"]
@@ -318,6 +360,16 @@ class PlayModePresence(RepoTest):
         edit_json(self.root, BETA + "/Tests/PlayMode/CouchCat.Beta.PlayModeTests.asmdef",
                   lambda d: d["references"].remove("UnityEngine.TestRunner"))
         self.assertEqual(1, len(self._only_playmode()))
+
+    def test_the_test_runner_may_be_referenced_by_guid(self):
+        # the Unity inspector writes references as GUIDs, upper or lower case
+        for guid in ("GUID:27619889b8ba8c24980f49ee34dbb44a", "GUID:27619889B8BA8C24980F49EE34DBB44A"):
+            with self.subTest(guid):
+                self.setUp()
+                edit_json(self.root, BETA + "/Tests/PlayMode/CouchCat.Beta.PlayModeTests.asmdef",
+                          lambda d: d.update({"references": [guid if r == "UnityEngine.TestRunner" else r
+                                                             for r in d["references"]]}))
+                self.assertEqual([], self._only_playmode())
 
     def test_an_assembly_without_any_test_does_not_count(self):
         (self.root / BETA / "Tests/PlayMode/BetaPlayModeTests.cs").write_text("class Empty {}\n", encoding="utf-8")

@@ -71,8 +71,12 @@ def main(argv: list[str] | None = None) -> int:
     config_path = args.root / ".github" / "couchcat-checks.json"
     if config_path.is_file():
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-    limit = config.get("prSize", {}).get("limit", 600)
-    level = config.get("levels", {}).get("pr-size", "warn")
+    if not isinstance(config, dict):
+        config = {}
+    section = config.get("prSize") if isinstance(config.get("prSize"), dict) else {}
+    levels = config.get("levels") if isinstance(config.get("levels"), dict) else {}
+    limit = section.get("limit", 600)
+    level = levels.get("pr-size", "warn")
 
     result = totals(numstat(args.base, args.head, args.root))
     counted = result["runtime"][0] + result["docs"][0]
