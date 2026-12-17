@@ -43,11 +43,86 @@ DETERMINISM = (("random", RANDOM), ("time", TIME), ("coroutine", COROUTINE))
 IVT = re.compile(r'InternalsVisibleTo\s*\(\s*"([^"]*)"')
 
 
+_STRING_START = re.compile(r'[@$]{0,2}"')
+
+
+def _skip_char(text: str, i: int) -> int:
+    """End of the char literal starting at text[i] == "'"."""
+    n = len(text)
+    j = i + 1
+    while j < n and text[j] != "'" and text[j] != "\n":
+        j += 2 if text[j] == "\\" else 1
+    return min(j + 1, n)
+
+
+def _skip_hole(text: str, j: int) -> int:
+    """End of an interpolation hole whose `{` was just consumed. Nested strings and braces are skipped."""
+    n = len(text)
+    depth = 1
+    while j < n:
+        c = text[j]
+        if c == '"' or (c in "@$" and re.match(r'[@$]{1,2}"', text[j:j + 3])):
+            j = _skip_string(text, j)
+            continue
+        if c == "'":
+            j = _skip_char(text, j)
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
+def _skip_string(text: str, i: int) -> int:
+    """End of the string literal starting at text[i] (its @ and $ prefix included).
+
+    Inside $"..." the `{...}` holes are code, so a quote there starts a nested string
+    instead of ending this one.
+    """
+    n = len(text)
+    prefix = _STRING_START.match(text, i).group(0)
+    verbatim = "@" in prefix
+    interpolated = "$" in prefix
+    j = i + len(prefix)
+    while j < n:
+        c = text[j]
+        if interpolated and c == "{":
+            if text[j + 1:j + 2] == "{":
+                j += 2
+            else:
+                j = _skip_hole(text, j + 1)
+            continue
+        if interpolated and c == "}" and text[j + 1:j + 2] == "}":
+            j += 2
+            continue
+        if verbatim:
+            if c == '"':
+                if text[j + 1:j + 2] == '"':
+                    j += 2
+                    continue
+                return j + 1
+        else:
+            if c == "\\":
+                j += 2
+                continue
+            if c == '"':
+                return j + 1
+            if c == "\n":
+                return j
+        j += 1
+    return n
+
+
 def strip(text: str, keep_strings: bool = False) -> str:
     """Blanks out comments, and string and char literals unless keep_strings.
 
     The result has the same length as the input and keeps every newline, so offsets and line
-    numbers match the raw text. Interpolation holes inside $"..." are blanked with the string.
+    numbers match the raw text. Interpolation holes inside $"..." are blanked with the string,
+    including any string literals nested in them.
     """
     out = list(text)
     n = len(text)
@@ -72,35 +147,12 @@ def strip(text: str, keep_strings: bool = False) -> str:
             blank(i, j)
             i = j
         elif c == '"' or (c in "@$" and re.match(r'[@$]{1,2}"', text[i:i + 3])):
-            m = re.match(r'[@$]{0,2}"', text[i:])
-            verbatim = "@" in m.group(0)
-            j = i + len(m.group(0))
-            while j < n:
-                if verbatim:
-                    if text[j] == '"':
-                        if text[j + 1:j + 2] == '"':
-                            j += 2
-                            continue
-                        j += 1
-                        break
-                else:
-                    if text[j] == "\\":
-                        j += 2
-                        continue
-                    if text[j] == '"':
-                        j += 1
-                        break
-                    if text[j] == "\n":
-                        break
-                j += 1
+            j = _skip_string(text, i)
             if not keep_strings:
                 blank(i, j)
             i = j
         elif c == "'":
-            j = i + 1
-            while j < n and text[j] != "'" and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
-            j = min(j + 1, n)
+            j = _skip_char(text, i)
             if not keep_strings:
                 blank(i, j)
             i = j
@@ -114,11 +166,13 @@ def line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def has_marker(raw_lines: list[str], line: int, name: str) -> bool:
-    """True if the line has `// name: reason` (non-empty reason), or the line above is only that comment."""
+def has_marker(raw_lines: list[str], line: int, name: str, end_line: int | None = None) -> bool:
+    """True if a line from `line` to `end_line` has `// name: reason` (non-empty reason),
+    or the line above `line` is only that comment. `end_line` is for expressions that span lines."""
     pattern = re.compile(r"//\s*" + re.escape(name) + r":\s*\S")
-    if 1 <= line <= len(raw_lines) and pattern.search(raw_lines[line - 1]):
-        return True
+    for n in range(max(line, 1), min(end_line or line, len(raw_lines)) + 1):
+        if pattern.search(raw_lines[n - 1]):
+            return True
     if line >= 2:
         above = raw_lines[line - 2]
         return bool(pattern.search(above)) and above.strip().startswith("//")
@@ -126,12 +180,15 @@ def has_marker(raw_lines: list[str], line: int, name: str) -> bool:
 
 
 def scan(text: str, patterns, marker: str | None):
-    """Yields (line, matched text) for each pattern hit outside comments, strings and marked lines."""
+    """Yields (line, matched text) for each pattern hit outside comments, strings and marked lines.
+
+    A marker on any line the match spans, or on the comment line above its first line, exempts it."""
     stripped = strip(text)
     raw_lines = text.split("\n")
     for pattern in patterns if isinstance(patterns, (list, tuple)) else (patterns,):
         for m in pattern.finditer(stripped):
             line = line_of(stripped, m.start())
-            if marker and has_marker(raw_lines, line, marker):
+            end_line = line_of(stripped, max(m.end() - 1, m.start()))
+            if marker and has_marker(raw_lines, line, marker, end_line):
                 continue
             yield line, re.sub(r"\s+", " ", m.group(0))

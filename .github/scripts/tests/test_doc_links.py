@@ -37,6 +37,33 @@ class Links(RepoTest):
         write(self.root, "docs/A.md", "[x](B.md#1-use-ithing)\n[y](#top)\n\n# Top\n")
         self.assertEqual([], self.problems())
 
+    def test_setext_headings_have_anchors(self):
+        write(self.root, "docs/B.md", "Rules\n-----\n\ntext\n\nMore Rules\n=====\n")
+        write(self.root, "docs/A.md", "[x](B.md#rules) [y](B.md#more-rules) [z](B.md#nope)\n")
+        problems = self.problems()
+        self.assertEqual(1, len(problems))
+        self.assertIn("#nope", problems[0][2])
+
+    def test_a_rule_after_a_blank_line_is_not_a_heading(self):
+        write(self.root, "docs/B.md", "text\n\n---\n\nmore\n")
+        write(self.root, "docs/A.md", "[x](B.md#text)\n")
+        self.assertEqual(1, len(self.problems()))
+
+    def test_single_quoted_and_parenthesised_titles_are_still_checked(self):
+        write(self.root, "docs/A.md", "[a](gone.md 'title')\n[b](gone2.md (title))\n[c](README.md 'ok')\n")
+        self.assertEqual(2, len(self.problems()))
+
+    def test_both_targets_of_a_linked_image_are_checked(self):
+        write(self.root, "docs/A.md", "[![badge](img-gone.svg)](target-gone.md)\n")
+        messages = " ".join(p[2] for p in self.problems())
+        self.assertIn("img-gone.svg", messages)
+        self.assertIn("target-gone.md", messages)
+
+    def test_a_valid_linked_image_is_clean(self):
+        write(self.root, "docs/img.svg", "<svg/>")
+        write(self.root, "docs/A.md", "[![badge](img.svg)](README.md)\n")
+        self.assertEqual([], self.problems())
+
     def test_repo_url_to_a_missing_path_is_flagged(self):
         write(self.root, "docs/A.md", "[x](https://github.com/yeet-yildiz/couchcat-unity-plugins/blob/main/nope/Missing.md)\n")
         self.assertEqual(1, len(self.problems()))

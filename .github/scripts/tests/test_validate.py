@@ -196,6 +196,53 @@ class DependencyRules(RepoTest):
         write(self.root, BETA + "/Runtime/Doc.cs", "// using Mirror;\nclass Doc {}\n")
         self.assertClean(self.findings())
 
+    def test_r4_source_forms_that_name_mirror_or_steamworks(self):
+        forms = ("global using Mirror;", "using static Mirror.NetworkServer;", "using NB = Mirror.NetworkBehaviour;",
+                 "using Steamworks;", "class X : Mirror.NetworkBehaviour {}", "class X { global::Mirror.NetworkServer s; }",
+                 "class X { void F() { Steamworks.SteamClient.Init(1); } }")
+        for form in forms:
+            with self.subTest(form):
+                self.setUp()
+                write(self.root, BETA + "/Runtime/Sneaky.cs", form + "\nclass Sneaky {}\n")
+                self.assertOnly("R4-third-party", self.findings())
+
+    def test_r4_a_namespace_that_merely_ends_in_mirror_is_fine(self):
+        write(self.root, BETA + "/Runtime/Ok.cs",
+              "namespace CouchCat.Net.Mirror { class Ok { string s = \"Mirror.X\"; // Mirror.Y\n } }\n")
+        self.assertClean(self.findings())
+
+    def test_r4_an_unknown_guid_reference_is_refused(self):
+        self._beta_depends_on("GUID:30817c1a0e6d646d99c048fc403f5979")
+        found = self.findings()
+        self.assertOnly("R4-third-party", found)
+        self.assertIn("allowedGuids", found[0].msg)
+
+    def test_r4_an_allow_listed_guid_is_accepted(self):
+        self._beta_depends_on("GUID:30817c1a0e6d646d99c048fc403f5979")
+        config = all_fail_config()
+        config["allowedGuids"] = ["30817C1A0E6D646D99C048FC403F5979"]
+        self.assertClean(self.findings(config))
+
+    def test_r4_a_guid_of_a_repo_assembly_is_fine(self):
+        import re
+        meta = (self.root / ALPHA / "Runtime/CouchCat.Alpha.asmdef.meta").read_text(encoding="utf-8")
+        guid = re.search(r"guid:\s*(\w+)", meta).group(1)
+        self._beta_depends_on(f"GUID:{guid}")
+        self.assertNotIn("R4-third-party", ids(self.findings()))
+
+    def test_r4_guid_references_are_allowed_in_the_provider_packages(self):
+        for name in ("com.couchcat.net.mirror", "com.couchcat.platform.steam"):
+            base = f"Packages/{name}"
+            write(self.root, base + "/package.json", json.dumps(
+                {"name": name, "version": "0.1.0", "unity": "6000.3", "displayName": "x",
+                 "dependencies": {}, "couchcat": {"tier": "provider"}}))
+            write(self.root, base + "/CHANGELOG.md", "## [Unreleased]\n")
+            write(self.root, base + "/Runtime/P.asmdef", json.dumps(
+                {"name": "P." + name[-6:], "references": ["GUID:30817c1a0e6d646d99c048fc403f5979"]}))
+            write(self.root, base + "/Runtime/P.cs", "class P {}\n")
+        found = [f for f in self.findings() if f.check == "R4-third-party"]
+        self.assertEqual([], [vp.format_finding(f) for f in found])
+
     def test_r4_mirror_and_facepunch_are_allowed_in_their_packages(self):
         for name, ref in (("com.couchcat.net.mirror", "Mirror"), ("com.couchcat.platform.steam", "Facepunch.Steamworks.Win64.dll")):
             base = f"Packages/{name}"

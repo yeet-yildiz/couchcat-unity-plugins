@@ -108,6 +108,7 @@ jobs:
   compile-alone:
     name: Compile alone (${{ matrix.package }})
     needs: [validate, packages]
+    if: needs.packages.outputs.list != '[]'  # an empty matrix is an error, not a skip
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

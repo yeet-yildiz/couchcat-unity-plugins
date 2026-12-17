@@ -118,6 +118,10 @@ def load_config(path: Path) -> tuple[dict, list[str]]:
     for check in CONFIGURABLE_CHECKS:
         if check not in levels:
             problems.append(f"missing check id '{check}'")
+    guids = config.get("allowedGuids", [])
+    if not isinstance(guids, list) or not all(isinstance(g, str) for g in guids):
+        problems.append("'allowedGuids' must be a list of asmdef GUIDs")
+        config["allowedGuids"] = []
     sources = config.get("timeSourcePackages", [])
     if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
         problems.append("'timeSourcePackages' must be a list of package names")
@@ -361,23 +365,44 @@ def check_r3(ctx: Context, index: Index) -> None:
                 folder = folder.parent
 
 
+# Third-party namespaces R4 keeps out of every package but the provider that owns them. The patterns
+# cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
+THIRD_PARTY_USING = re.compile(
+    r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
+THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
+
+
 def check_r4(ctx: Context, index: Index) -> None:
+    allowed_guids = {TESTRUNNER_GUID} | {g.lower() for g in ctx.config.get("allowedGuids", [])}
     for asm in index.asmdefs.values():
         for ref in asm.data.get("references", []) + asm.data.get("precompiledReferences", []):
+            if not isinstance(ref, str):
+                continue
             if (re.match(r"^Mirror($|\.)", ref) or re.match(r"^Mirror.*\.dll$", ref)) and asm.package != MIRROR_PACKAGE:
                 ctx.add("R4-third-party", asm.path, f"references '{ref}'; only {MIRROR_PACKAGE} may depend on Mirror")
             if re.search(r"(?i)facepunch", ref) and not asm.package.endswith(".steam"):
                 ctx.add("R4-third-party", asm.path, f"references '{ref}'; only *.steam packages may depend on Facepunch")
+            # Unity's inspector writes references as GUIDs, so a name check alone misses Mirror or Facepunch
+            # added that way. A GUID that is neither one of this repo's assemblies nor allow-listed is refused.
+            if (ref.startswith("GUID:") and asm.package != MIRROR_PACKAGE and not asm.package.endswith(".steam")
+                    and index.resolve(ref) is None and ref[5:].lower() not in allowed_guids):
+                ctx.add("R4-third-party", asm.path,
+                        f"references assembly '{ref}', which is not in this repo, so it could be Mirror or Facepunch. "
+                        "Reference it by name, or list a GUID that is safe in \"allowedGuids\" in .github/couchcat-checks.json.")
     for pkg in index.packages.values():
         for cs in sorted(pkg.dir.rglob("*.cs")):
             if unity_ignores(cs, pkg.dir):
                 continue
             text = strip(cs.read_text(encoding="utf-8-sig"))
-            for m in re.finditer(r"^\s*using\s+(Mirror|Steamworks)\b", text, re.M):
-                allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
-                if not allowed:
-                    ctx.add("R4-third-party", cs, f"'using {m.group(1)}' outside the package allowed to use it",
-                            line_of(text, m.start()))
+            reported = set()
+            for pattern in (THIRD_PARTY_USING, THIRD_PARTY_QUALIFIED):
+                for m in pattern.finditer(text):
+                    allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
+                    line = line_of(text, m.start(1))
+                    if allowed or line in reported:
+                        continue
+                    reported.add(line)
+                    ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)
 
 
 # ---------------------------------------------------------------------------

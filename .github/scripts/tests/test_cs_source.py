@@ -38,6 +38,30 @@ class Strip(unittest.TestCase):
         self.assertNotIn("gone", out)
 
 
+class InterpolatedStrings(unittest.TestCase):
+    def hits(self, text):
+        return [line for line, _ in cs.scan(text, cs.TIME, None)]
+
+    def test_nested_string_literals_in_a_hole_are_not_code(self):
+        for text in ('var s = $"{Get("Time.time")}";',
+                     'var s = $"{dict["Time.time"]}";',
+                     'var s = $"{(ok ? "Time.time" : "b")}";',
+                     'var s = $@"{Get("Time.time")} and {x}";',
+                     'var s = $"{{Time.time}} {a}";'):
+            with self.subTest(text):
+                self.assertEqual([], self.hits(text))
+
+    def test_code_after_the_string_is_still_scanned(self):
+        self.assertEqual([1], self.hits('var s = $"{Get("x")}" + Time.time;'))
+
+    def test_code_in_a_hole_is_not_blanked_away_by_a_later_quote(self):
+        out = cs.strip('var s = $"a {x} b"; var t = "c";')
+        self.assertEqual(['var', 's', '=', ';', 'var', 't', '=', ';'], out.split())
+
+    def test_an_unterminated_hole_does_not_hang(self):
+        self.assertEqual(len('var s = $"{abc'), len(cs.strip('var s = $"{abc')))
+
+
 class Markers(unittest.TestCase):
     def test_same_line_needs_a_reason(self):
         self.assertTrue(cs.has_marker(["x(); // find: scene root lookup"], 1, "find"))
@@ -62,6 +86,15 @@ class Patterns(unittest.TestCase):
 
     def test_invoke_across_a_line_break_reports_the_first_line(self):
         self.assertEqual([2], self.hits("a\nChanged?\n    .Invoke(x);", cs.UNGUARDED_INVOKE))
+
+    def test_a_marker_on_any_line_of_a_multiline_match_exempts_it(self):
+        text = "Changed?\n    .Invoke(x); // unguarded: reason\n"
+        self.assertEqual([], self.hits(text, cs.UNGUARDED_INVOKE, "unguarded"))
+        self.assertEqual([1], self.hits("Changed?\n    .Invoke(x);\n", cs.UNGUARDED_INVOKE, "unguarded"))
+
+    def test_a_marker_on_a_line_after_the_match_does_not_exempt_it(self):
+        self.assertEqual([1], self.hits("Changed?\n    .Invoke(x);\ny(); // unguarded: reason\n",
+                                        cs.UNGUARDED_INVOKE, "unguarded"))
 
     def test_time_settings_are_allowed_clocks_are_not(self):
         self.assertEqual([], self.hits("Time.timeScale = 0; Time.fixedDeltaTime = 0.02f;", cs.TIME))

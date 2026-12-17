@@ -11,7 +11,11 @@ from urllib.parse import unquote
 
 REPO_URL = re.compile(r"^https://github\.com/yeet-yildiz/couchcat-unity-plugins/(?:blob|tree)/main/(.*)$")
 SKIP_DIRS = {".git", "Library", "Sandbox", "TestResults", "artifacts", "node_modules"}
-INLINE = re.compile(r'!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)')
+# The destination of every inline link or image: `](target "title")`. Matching from the `](` means a
+# linked image, [![badge](img.svg)](target.md), yields both img.svg and target.md.
+TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?"""
+INLINE = re.compile(r"\]\(\s*<?([^)\s>]+)>?" + TITLE + r"\s*\)")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 DEFINITION = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(\S+)", re.M)
 HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
 EXPLICIT = re.compile(r'<a\s[^>]*(?:name|id)="([^"]+)"', re.I)
@@ -75,7 +79,29 @@ def anchors(text: str) -> set[str]:
         count = seen.get(base, 0)
         seen[base] = count + 1
         found.add(base if count == 0 else f"{base}-{count}")
+    for heading in setext_headings(text):
+        base = slug(heading)
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        found.add(base if count == 0 else f"{base}-{count}")
     found.update(EXPLICIT.findall(text))
+    return found
+
+
+def setext_headings(text: str) -> list[str]:
+    """Texts of `Title` + `=====` / `-----` headings. Generous: an extra anchor never fails a link."""
+    found = []
+    paragraph: list[str] = []
+    for line in text.split("\n"):
+        if not line.strip():
+            paragraph = []
+        elif SETEXT_UNDERLINE.match(line) and paragraph:
+            found.append(" ".join(paragraph))
+            paragraph = []
+        elif HEADING.match(line):
+            paragraph = []
+        else:
+            paragraph.append(line.strip())
     return found
 
 
