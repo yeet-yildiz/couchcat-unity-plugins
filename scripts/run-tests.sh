@@ -3,14 +3,16 @@
 #
 # Usage: scripts/run-tests.sh [--mode all|EditMode|PlayMode] [--only <package>] [--unity-path <exe>]
 #                             [--unity-version <v>] [--project-dir CIProject] [--results-dir TestResults]
-#                             [--filter <name>]
+#                             [--filter <name>] [--allow-empty]
 #
 # The Unity version comes from UNITY_VERSION in .github/workflows/ci.yml unless given.
-# Exit codes: 0 all passed, 1 tests failed or Unity reported an error, 2 Unity or Python not found.
+# Exit codes: 0 all passed, 1 tests failed, Unity reported an error, or no test ran at all (a bad
+# --filter, a missing testables entry or a test assembly that did not load; --allow-empty accepts it),
+# 2 Unity or Python not found.
 set -u
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-mode=all; only=""; unity=""; version=""; project_dir=CIProject; results_dir=TestResults; filter=""
+mode=all; only=""; unity=""; version=""; project_dir=CIProject; results_dir=TestResults; filter=""; allow_empty=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --mode) mode="$2"; shift 2 ;;
@@ -20,6 +22,7 @@ while [ $# -gt 0 ]; do
     --project-dir) project_dir="$2"; shift 2 ;;
     --results-dir) results_dir="$2"; shift 2 ;;
     --filter) filter="$2"; shift 2 ;;
+    --allow-empty) allow_empty=1; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1"; exit 2 ;;
   esac
@@ -67,7 +70,7 @@ project="$(winpath "$root/$project_dir")"
 results="$(winpath "$root/$results_dir")"
 
 if [ "$mode" = all ]; then modes=(EditMode PlayMode); else modes=("$mode"); fi
-failed=0
+failed=0; total=0
 for m in "${modes[@]}"; do
   xml="$results/$m-results.xml"; log="$results/$m.log"
   rm -f "$root/$results_dir/$m-results.xml"
@@ -79,13 +82,17 @@ for m in "${modes[@]}"; do
   code=$?
   xml_file="$root/$results_dir/$m-results.xml"
   if [ -f "$xml_file" ]; then
-    "$python_bin" - "$xml_file" "$m" <<'PY'
+    stats="$("$python_bin" - "$xml_file" "$m" <<'PY'
 import re, sys
 head = re.search(r"<test-run[^>]*", open(sys.argv[1], encoding="utf-8").read()).group(0)
 v = dict(re.findall(r'(total|passed|failed|skipped)="(\d+)"', head))
 print(f"{sys.argv[2]}: {v['passed']} passed, {v['failed']} failed, {v['skipped']} skipped, of {v['total']}")
+print(f"STATS {v['failed']} {v['total']}")
 PY
-    failed_count="$("$python_bin" -c "import re,sys;print(re.search(r'failed=\"(\d+)\"',re.search(r'<test-run[^>]*',open(sys.argv[1],encoding='utf-8').read()).group(0)).group(1))" "$xml_file")"
+)"
+    echo "$stats" | grep -v '^STATS'
+    read -r _ failed_count mode_total <<< "$(echo "$stats" | grep '^STATS')"
+    total=$((total + mode_total))
     { [ "$failed_count" != 0 ] || [ "$code" != 0 ]; } && failed=1
   else
     echo "$m: no results file (Unity exit code $code)."; failed=1
@@ -97,4 +104,8 @@ PY
   fi
 done
 [ "$failed" = 0 ] || exit 1
+if [ "$total" = 0 ] && [ "$allow_empty" = 0 ]; then
+  echo "No tests ran (0 across $mode). Check --filter, the package's entry in testables, and that its test assembly loads. Pass --allow-empty to accept this."
+  exit 1
+fi
 echo "All tests passed."

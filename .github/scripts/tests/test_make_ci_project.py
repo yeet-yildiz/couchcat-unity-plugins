@@ -25,6 +25,17 @@ class MakeCiProject(RepoTest):
         self.assertEqual("1.6.0", manifest["dependencies"]["com.unity.test-framework"])
         self.assertIn("m_EditorVersion: 6000.3.23f1", (self.root / "out/ProjectSettings/ProjectVersion.txt").read_text())
 
+    def test_a_project_dir_outside_the_repo_is_refused_and_nothing_is_written(self):
+        outside = self.root.parent / "someone-elses-game"
+        (outside / "Packages").mkdir(parents=True)
+        (outside / "Packages/manifest.json").write_text('{"dependencies": {"x": "1"}}', encoding="utf-8")
+        for target in (str(outside), "../someone-elses-game", str(self.root)):
+            with self.subTest(target):
+                code, out = run("--root", str(self.root), target, "6000.3.23f1")
+                self.assertEqual(2, code)
+                self.assertIn("outside this repo", out)
+        self.assertEqual('{"dependencies": {"x": "1"}}', (outside / "Packages/manifest.json").read_text(encoding="utf-8"))
+
     def test_only_adds_the_closure_and_tests_just_the_package(self):
         self.assertEqual(0, run("--root", str(self.root), "out", "6000.3.23f1", "--only", "com.couchcat.beta")[0])
         manifest = self.manifest()

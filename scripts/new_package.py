@@ -133,6 +133,14 @@ def package_dirs(root: Path) -> dict[str, Path]:
     return {p.parent.name: p.parent for p in sorted((root / "Packages").glob("*/package.json"))}
 
 
+def package_tier(pkg_dir: Path):
+    try:
+        couch = json.loads((pkg_dir / "package.json").read_text(encoding="utf-8-sig")).get("couchcat")
+    except (OSError, json.JSONDecodeError):
+        return None
+    return couch.get("tier") if isinstance(couch, dict) else None
+
+
 def lockstep_version(root: Path) -> str:
     versions = set()
     for pkg in package_dirs(root).values():
@@ -186,6 +194,16 @@ def cmd_new(args) -> int:
             return 2
         deps.append(dep_name)
     tier = args.tier if args.tier == "provider" else int(args.tier)
+    # R2, before anything is written, so a corrected retry doesn't hit "already exists".
+    for dep_name in deps:
+        dep_tier = package_tier(existing[dep_name])
+        if dep_tier == "provider":
+            print(f"error: {dep_name} is a provider; nothing may depend on a provider")
+            return 2
+        if tier != "provider" and isinstance(dep_tier, int) and dep_tier >= tier:
+            print(f"error: a tier {tier} package cannot depend on {dep_name} (tier {dep_tier}); "
+                  f"dependencies must be of a strictly lower tier. Use --tier {dep_tier + 1} or higher.")
+            return 2
 
     asm = args.assembly or default_assembly(short)
     cls = "".join(pascal(s) for s in short.split("."))

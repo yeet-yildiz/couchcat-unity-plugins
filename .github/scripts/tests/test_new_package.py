@@ -47,6 +47,28 @@ class NewPackage(RepoTest):
         self.assertEqual(len(guids), len(set(guids)))
         self.assertTrue(json.loads((pkg / "package.json").read_text())["couchcat"]["deterministic"])
 
+    def test_a_bad_tier_is_refused_before_anything_is_written_so_the_retry_works(self):
+        for tier in ("1", "2"):  # alpha is tier 1, beta is tier 2
+            with self.subTest(tier=tier):
+                dep = "alpha" if tier == "1" else "beta"
+                code, out = cli(self.root, "new", "demo", "--tier", tier, "--depends", dep)
+                self.assertEqual(2, code)
+                self.assertIn("strictly lower tier", out)
+                self.assertFalse((self.root / "Packages/com.couchcat.demo").exists())
+        code, out = cli(self.root, "new", "demo", "--tier", "3", "--depends", "beta")
+        self.assertEqual(0, code, out)
+
+    def test_nothing_may_depend_on_a_provider(self):
+        import json as _json
+        edit = self.root / "Packages/com.couchcat.alpha/package.json"
+        data = _json.loads(edit.read_text(encoding="utf-8"))
+        data["couchcat"]["tier"] = "provider"
+        edit.write_text(_json.dumps(data), encoding="utf-8")
+        code, out = cli(self.root, "new", "demo", "--tier", "3", "--depends", "alpha")
+        self.assertEqual(2, code)
+        self.assertIn("provider", out)
+        self.assertFalse((self.root / "Packages/com.couchcat.demo").exists())
+
     def test_bad_names_and_existing_packages_are_refused(self):
         self.assertEqual(2, cli(self.root, "new", "Bad_Name", "--tier", "1")[0])
         self.assertEqual(2, cli(self.root, "new", "alpha", "--tier", "1")[0])

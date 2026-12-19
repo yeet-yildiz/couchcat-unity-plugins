@@ -118,10 +118,10 @@ def load_config(path: Path) -> tuple[dict, list[str]]:
     for check in CONFIGURABLE_CHECKS:
         if check not in levels:
             problems.append(f"missing check id '{check}'")
-    guids = config.get("allowedGuids", [])
-    if not isinstance(guids, list) or not all(isinstance(g, str) for g in guids):
-        problems.append("'allowedGuids' must be a list of asmdef GUIDs")
-        config["allowedGuids"] = []
+    guids = config.get("allowedGuids", {})
+    if not isinstance(guids, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in guids.items()):
+        problems.append("'allowedGuids' must be an object of asmdef GUID -> assembly name")
+        config["allowedGuids"] = {}
     sources = config.get("timeSourcePackages", [])
     if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
         problems.append("'timeSourcePackages' must be a list of package names")
@@ -146,6 +146,27 @@ def unity_ignores(path: Path, pkg: Path) -> bool:
         if part.startswith(".") or part.endswith("~"):
             return True
     return False
+
+
+GUID_LINE = re.compile(r"^guid:\s*([0-9a-fA-F]+)", re.M)
+
+
+def check_duplicate_guids(ctx: Context, packages: list[Path]) -> None:
+    """Every .meta needs its own GUID across all packages: a copied .meta silently merges two assets."""
+    seen: dict[str, Path] = {}
+    for pkg in packages:
+        for meta in sorted(pkg.rglob("*.meta")):
+            if unity_ignores(meta, pkg):
+                continue
+            m = GUID_LINE.search(meta.read_text(encoding="utf-8-sig"))
+            if not m:
+                continue
+            guid = m.group(1).lower()
+            if guid in seen:
+                ctx.add("meta", meta, f"has the same guid as {seen[guid].relative_to(ctx.root).as_posix()}; "
+                                       "give it a unique one (delete the .meta and let Unity or new_package.py make it)")
+            else:
+                seen[guid] = meta
 
 
 def check_package(ctx: Context, pkg: Path, local_names: set[str]) -> None:
@@ -370,10 +391,12 @@ def check_r3(ctx: Context, index: Index) -> None:
 THIRD_PARTY_USING = re.compile(
     r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
 THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
+# A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
+OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")
 
 
 def check_r4(ctx: Context, index: Index) -> None:
-    allowed_guids = {TESTRUNNER_GUID} | {g.lower() for g in ctx.config.get("allowedGuids", [])}
+    allowed_guids = {TESTRUNNER_GUID} | {g.lower() for g in ctx.config.get("allowedGuids", {})}
     for asm in index.asmdefs.values():
         for ref in asm.data.get("references", []) + asm.data.get("precompiledReferences", []):
             if not isinstance(ref, str):
@@ -388,18 +411,21 @@ def check_r4(ctx: Context, index: Index) -> None:
                     and index.resolve(ref) is None and ref[5:].lower() not in allowed_guids):
                 ctx.add("R4-third-party", asm.path,
                         f"references assembly '{ref}', which is not in this repo, so it could be Mirror or Facepunch. "
-                        "Reference it by name, or list a GUID that is safe in \"allowedGuids\" in .github/couchcat-checks.json.")
+                        "Reference it by name, or add its GUID to \"allowedGuids\" in .github/couchcat-checks.json "
+                        "(see AGENTS.md).")
     for pkg in index.packages.values():
-        for cs in sorted(pkg.dir.rglob("*.cs")):
-            if unity_ignores(cs, pkg.dir):
-                continue
-            text = strip(cs.read_text(encoding="utf-8-sig"))
+        sources = [(cs, strip(cs.read_text(encoding="utf-8-sig")))
+                   for cs in sorted(pkg.dir.rglob("*.cs")) if not unity_ignores(cs, pkg.dir)]
+        own_types = {m.group(1) for _, text in sources for m in OWN_TYPE.finditer(text)}
+        for cs, text in sources:
             reported = set()
             for pattern in (THIRD_PARTY_USING, THIRD_PARTY_QUALIFIED):
                 for m in pattern.finditer(text):
                     allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
                     line = line_of(text, m.start(1))
                     if allowed or line in reported:
+                        continue
+                    if pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types:
                         continue
                     reported.add(line)
                     ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)
@@ -444,10 +470,14 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
             if unity_ignores(cs, pkg.dir):
                 continue
             text = cs.read_text(encoding="utf-8-sig")
+            if pkg.name == "com.couchcat.net":
+                advice = "Raise the event through SafeEvents, or explain with `// unguarded: <reason>`."
+            else:  # SafeEvents is internal to net; SafeEvent<T> for everyone is planned in #11
+                advice = ("Guard each handler call yourself, or explain with `// unguarded: <reason>` "
+                          "(a shared SafeEvent<T> is planned in #11).")
             for line, _ in scan(text, UNGUARDED_INVOKE, "unguarded"):
                 ctx.add("unguarded-invoke", cs,
-                        "`?.Invoke(` lets one throwing subscriber stop the others. Raise the event through SafeEvents "
-                        "(or SafeEvent<T> once it exists), or explain with `// unguarded: <reason>`.", line)
+                        "`?.Invoke(` lets one throwing subscriber stop the others. " + advice, line)
             for line, hit in scan(text, FIND, "find"):
                 ctx.add("find", cs, f"`{hit}` looks things up by search. Pass the dependency in, "
                         "or explain with `// find: <reason>`.", line)
@@ -466,7 +496,7 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
 # ---------------------------------------------------------------------------
 
 TESTRUNNER_GUID = "27619889b8ba8c24980f49ee34dbb44a"  # UnityEngine.TestRunner, as the inspector writes it
-TEST_ATTRIBUTE = re.compile(r"\[\s*(?:UnityTest|Test)\b")
+TEST_ATTRIBUTE = re.compile(r"\[\s*(?:[\w.]+\.)?(?:UnityTest|Test|TestCase|TestCaseSource|Theory)\b")
 
 
 def has_playmode_tests(index: Index, pkg: Package) -> bool:
@@ -587,6 +617,7 @@ def run(root: Path, config: dict | None = None, unity_mm: str | None = None,
     names = {p.name for p in packages}
     for pkg in packages:
         check_package(ctx, pkg, names)
+    check_duplicate_guids(ctx, packages)
     index = Index(ctx, packages)
     check_r1(ctx, index)
     check_r2(ctx, index)

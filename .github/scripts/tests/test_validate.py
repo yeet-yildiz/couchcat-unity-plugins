@@ -220,7 +220,7 @@ class DependencyRules(RepoTest):
     def test_r4_an_allow_listed_guid_is_accepted(self):
         self._beta_depends_on("GUID:30817c1a0e6d646d99c048fc403f5979")
         config = all_fail_config()
-        config["allowedGuids"] = ["30817C1A0E6D646D99C048FC403F5979"]
+        config["allowedGuids"] = {"30817C1A0E6D646D99C048FC403F5979": "Mirror"}
         self.assertClean(self.findings(config))
 
     def test_r4_a_guid_of_a_repo_assembly_is_fine(self):
@@ -242,6 +242,24 @@ class DependencyRules(RepoTest):
             write(self.root, base + "/Runtime/P.cs", "class P {}\n")
         found = [f for f in self.findings() if f.check == "R4-third-party"]
         self.assertEqual([], [vp.format_finding(f) for f in found])
+
+    def test_r4_a_type_of_our_own_named_mirror_is_fine(self):
+        write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs",
+              "public enum Mirror { Horizontal, Vertical }\nclass Use { Mirror m = Mirror.Horizontal; }\n")
+        self.assertClean(self.findings())
+
+    def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
+        write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")
+        write(self.root, "Packages/com.couchcat.beta/Runtime/Sneaky.cs", "using Mirror;\nclass Sneaky {}\n")
+        self.assertOnly("R4-third-party", self.findings())
+
+    def test_r4_the_unity_test_runner_guids_are_accepted(self):
+        for guid in ("GUID:27619889b8ba8c24980f49ee34dbb44a", "GUID:0acc523941302664db1f4e527237feb3"):
+            with self.subTest(guid):
+                self.setUp()
+                self._beta_depends_on(guid)
+                config = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")[0]
+                self.assertNotIn("R4-third-party", ids(self.findings(config)))
 
     def test_r4_mirror_and_facepunch_are_allowed_in_their_packages(self):
         for name, ref in (("com.couchcat.net.mirror", "Mirror"), ("com.couchcat.platform.steam", "Facepunch.Steamworks.Win64.dll")):
@@ -307,6 +325,12 @@ class CodePatterns(RepoTest):
         self.assertOnly("unguarded-invoke", found)
         self.assertEqual(4, found[0].line)
 
+    def test_the_message_does_not_send_other_packages_to_the_internal_safeevents(self):
+        runtime_file(self, "beta", "Bad.cs", "class Bad { void F() { E?.Invoke(); } }\n")
+        message = self.run_findings()[0].msg
+        self.assertNotIn("SafeEvents", message)
+        self.assertIn("// unguarded:", message)
+
     def test_marker_on_the_same_line_or_the_line_above_is_fine(self):
         runtime_file(self, "beta", "A.cs", "class A { void F() { E?.Invoke(); // unguarded: only one subscriber\n } }\n")
         runtime_file(self, "beta", "B.cs", "class B {\n  // unguarded: only one subscriber\n  void F() { E?.Invoke(); }\n}\n")
@@ -357,9 +381,54 @@ class CodePatterns(RepoTest):
                      "class Clock { double Now => Time.unscaledTimeAsDouble; // time-source: real time by design\n }\n")
         self.assertClean(self.run_findings(sources=["com.couchcat.beta"]))
 
+    def test_deterministic_package_rejects_delays_and_repeating_invokes(self):
+        edit_json(self.root, BETA + "/package.json", lambda d: d["couchcat"].update({"deterministic": True}))
+        runtime_file(self, "beta", "Slow.cs",
+                     "class Slow {\n  async void A() { await System.Threading.Tasks.Task.Delay(5); }\n"
+                     "  async void B() { await Awaitable.WaitForSecondsAsync(1f); }\n"
+                     "  void C() { InvokeRepeating(\"X\", 1f, 1f); }\n}\n")
+        found = [f for f in self.run_findings() if f.check == "determinism"]
+        self.assertEqual([2, 3, 4], sorted(f.line for f in found))
+
     def test_other_packages_are_not_scanned_for_determinism(self):
         runtime_file(self, "beta", "Free.cs", "class Free { float A() => Time.time + UnityEngine.Random.value; }\n")
         self.assertClean(self.run_findings())
+
+
+class MetaGuids(RepoTest):
+    def test_a_copied_meta_is_caught_across_packages(self):
+        import re
+        src = self.root / ALPHA / "Runtime/CouchCat.Alpha.asmdef.meta"
+        write(self.root, BETA + "/Runtime/Copy.cs", "class Copy {}\n")
+        meta = self.root / BETA / "Runtime/Copy.cs.meta"
+        meta.write_text(src.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        found = [f for f in self.findings() if f.check == "meta"]
+        self.assertEqual(1, len(found), [vp.format_finding(f) for f in found])
+        self.assertIn("same guid", found[0].msg)
+
+    def test_unique_guids_are_clean(self):
+        self.assertClean(self.findings())
+
+    def test_a_duplicate_inside_an_ignored_folder_is_not_reported(self):
+        src = (self.root / ALPHA / "Runtime/CouchCat.Alpha.asmdef.meta").read_text(encoding="utf-8")
+        (self.root / BETA / "Samples~").mkdir()
+        (self.root / BETA / "Samples~/Dup.cs.meta").write_text(src, encoding="utf-8", newline="\n")
+        self.assertClean(self.findings())
+
+
+class AllowedGuidsConfig(RepoTest):
+    def test_the_real_config_lists_the_unity_test_assemblies(self):
+        config, problems = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
+        self.assertEqual([], problems)
+        self.assertIn("0acc523941302664db1f4e527237feb3", config["allowedGuids"])
+
+    def test_a_list_is_rejected(self):
+        config = all_fail_config()
+        config["allowedGuids"] = ["abc"]
+        path = self.root / "c.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        _, problems = vp.load_config(path)
+        self.assertTrue(any("allowedGuids" in p for p in problems))
 
 
 class IgnoredFolders(RepoTest):
@@ -393,6 +462,19 @@ class PlayModePresence(RepoTest):
             path.unlink()
         (base / "PlayMode").rmdir()
         (base / "PlayMode.meta").unlink()
+
+    def test_testcase_and_testcasesource_count_as_tests(self):
+        for attribute in ("[TestCase(1)]", "[TestCaseSource(nameof(Cases))]", "[NUnit.Framework.TestCase(2)]",
+                          "[Theory]", "[Test, Category(\"x\")]", "[UnityTest]"):
+            with self.subTest(attribute):
+                (self.root / BETA / "Tests/PlayMode/BetaPlayModeTests.cs").write_text(
+                    f"class T {{ {attribute} public void F(int x) {{}} }}\n", encoding="utf-8")
+                self.assertEqual([], self._only_playmode())
+
+    def test_a_class_named_like_an_attribute_is_not_a_test(self):
+        (self.root / BETA / "Tests/PlayMode/BetaPlayModeTests.cs").write_text(
+            "class T { [Testable] public void F() {} [Tests.Helper] public void G() {} }\n", encoding="utf-8")
+        self.assertEqual(1, len(self._only_playmode()))
 
     def test_a_package_without_a_playmode_assembly_is_flagged(self):
         self._drop_playmode()

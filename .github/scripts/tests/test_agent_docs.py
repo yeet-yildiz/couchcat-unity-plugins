@@ -26,6 +26,24 @@ class AgentDocs(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertNotIn("](../", text, "links in the template must be absolute: it is copied into another repo")
 
+    def test_the_new_package_example_in_agents_md_passes_the_tier_rule(self):
+        import json
+        text = (REPO / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"new_package\.py new <name> --tier (\d) --depends (\w+)", text)
+        self.assertIsNotNone(m)
+        dep = json.loads((REPO / f"Packages/com.couchcat.{m.group(2)}/package.json").read_text(encoding="utf-8"))
+        self.assertGreater(int(m.group(1)), dep["couchcat"]["tier"], "the documented example breaks R2")
+
+    def test_the_game_template_does_not_tell_games_to_run_this_repos_test_scripts_on_their_project(self):
+        text = (REPO / "docs/game-repo/AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn("point it at this project", text)
+
+    def test_the_test_scripts_are_executable_in_git(self):
+        import subprocess
+        out = subprocess.run(["git", "ls-files", "-s", "scripts/run-tests.sh"], cwd=REPO, capture_output=True, text=True).stdout
+        if out:  # not a git checkout in some environments
+            self.assertTrue(out.startswith("100755"), out)
+
     def test_every_check_in_the_config_is_mentioned_in_agents_md(self):
         import validate_packages as vp
         text = (REPO / "AGENTS.md").read_text(encoding="utf-8")

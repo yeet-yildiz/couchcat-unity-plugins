@@ -30,8 +30,9 @@ Tiers are declared in each `package.json` as `"couchcat": {"tier": N}`.
 
 - **G1.** Depend only on strictly lower tiers, and never on a provider. Source: [R2](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10). *Checked by* `R2-tiers`.
 - **G2.** No cycles between packages or assemblies. Source: [R1](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10). *Checked by* `R1-cycles`.
-- **G3.** Assembly references equal the `package.json` dependencies. Tests reference only their own package and declared ones. Every `.cs` file is under an asmdef. Source: [R3](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10). *Checked by* `R3-asmdef-deps`.
-- **G4.** Mirror only in `com.couchcat.net.mirror`, Facepunch only in `*.steam` packages. Source: R4, [SYSTEMS.md, Mirror dependency](SYSTEMS.md#mirror-dependency). *Checked by* `R4-third-party`.
+- **G3.** Assembly references equal the `package.json` dependencies. Tests reference only their own package and declared ones. Every `.cs` file is under an asmdef, and every `.meta` has a GUID that no other `.meta` in the repo has. Source: [R3](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10). *Checked by* `R3-asmdef-deps`.
+- **G4.** Mirror only in `com.couchcat.net.mirror`, Facepunch only in `*.steam` packages. A type of your own named `Mirror` or `Steamworks` is fine: the check skips `Mirror.X` in a package that declares one. Source: R4, [SYSTEMS.md, Mirror dependency](SYSTEMS.md#mirror-dependency). *Checked by* `R4-third-party`.
+- **G4a.** Unity's asmdef inspector writes references as `GUID:...`. A GUID that is not one of this repo's assemblies is refused (it could be Mirror or Facepunch). Prefer referencing by name. If you need a Unity assembly by GUID, find its GUID in the `.asmdef.meta` next to the package's asmdef, and add `"<guid>": "<assembly name>"` to `allowedGuids` in [couchcat-checks.json](.github/couchcat-checks.json). Today it lists the TestRunner, TextMeshPro and UI assemblies. Source: R4. *Checked by* `R4-third-party`.
 - **G5.** Every package compiles with only its own dependencies. Source: R5. *Checked by* the `compile-alone` job in [ci.yml](.github/workflows/ci.yml).
 - **G6.** Create packages with `python scripts/new_package.py new <name> --tier N`. Git-installed packages are read-only, so every file needs a committed `.meta` with a unique GUID. Source: [SYSTEMS.md, Repo layout](SYSTEMS.md#repo-layout).
 - **G7.** `InternalsVisibleTo` only names the package's own `Tests/` or `Editor/` assemblies. Anything else goes in `"couchcat": {"internalsVisibleTo": [...]}` with the reason in the PR. Prefer public API. Source: [P5](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10). *Checked by* `internals-visible-to`.
@@ -62,7 +63,7 @@ Tiers are declared in each `package.json` as `"couchcat": {"tier": N}`.
 ```
 python3 .github/scripts/validate_packages.py
 python3 -m unittest discover -s .github/scripts/tests
-scripts/run-tests.ps1 -Only com.couchcat.net -Mode EditMode
-python scripts/new_package.py new <name> --tier 1 --depends net
+scripts/run-tests.ps1 -Only com.couchcat.net -Mode EditMode   # fails if no test ran
+python scripts/new_package.py new <name> --tier 2 --depends net
 python scripts/new_package.py add-playmode <package>
 ```

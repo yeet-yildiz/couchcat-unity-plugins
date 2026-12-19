@@ -110,6 +110,17 @@ class Patterns(unittest.TestCase):
             self.assertEqual([1], self.hits(text, cs.RANDOM), text)
         self.assertEqual([], self.hits("rng.Range(0, 3); NetRandom.Next();", cs.RANDOM))
 
+    def test_delays_and_repeating_invokes_are_scheduling_on_the_engine_clock(self):
+        for text, pattern in (("Task.Delay(100)", cs.TIME), ("await Awaitable.WaitForSecondsAsync(1f)", cs.TIME),
+                              ("System.Threading.Tasks.Task.Delay(5)", cs.TIME),
+                              ("InvokeRepeating(\"Tick\", 1f, 1f)", cs.COROUTINE),
+                              ("this.InvokeRepeating(nameof(Tick), 1f, 1f)", cs.COROUTINE)):
+            self.assertEqual([1], self.hits(text, pattern), text)
+
+    def test_similar_names_are_not_flagged(self):
+        self.assertEqual([], self.hits("DelayedTask.Run(); MyTask.Delay(3); Awaitable.NextFrameAsync();", cs.TIME))
+        self.assertEqual([], self.hits("InvokeRepeatingly(x); Invoke(\"A\", 1f);", cs.COROUTINE))
+
     def test_comments_and_strings_are_ignored(self):
         self.assertEqual([], self.hits('// Time.time\nvar s = "Random.Range(1,2)"; /* StartCoroutine(x) */', cs.TIME))
         self.assertEqual([], self.hits('var s = "Random.Range(1,2)";', cs.RANDOM))

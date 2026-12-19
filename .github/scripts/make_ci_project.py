@@ -64,6 +64,9 @@ def main(argv=None):
     names = closure(packages, args.only) if args.only else sorted(packages)
     testables = [args.only] if args.only else names
     project = (root / args.project_dir).resolve()
+    if root not in project.parents:
+        print(f"error: {project} is outside this repo; refusing to overwrite its manifest")
+        return 2
     packages_dir = project / "Packages"
     packages_dir.mkdir(parents=True, exist_ok=True)
 

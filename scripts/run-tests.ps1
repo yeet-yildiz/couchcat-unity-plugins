@@ -6,7 +6,9 @@
   Generates the CI project (CIProject/, git-ignored) with every package, or with -Only one package and
   its dependencies, then runs Unity in batch mode for each mode and prints the pass/fail counts.
   The Unity version comes from UNITY_VERSION in .github/workflows/ci.yml unless you pass one.
-  Exit codes: 0 all passed, 1 tests failed or Unity reported an error, 2 Unity or Python was not found.
+  Exit codes: 0 all passed, 1 tests failed, Unity reported an error, or no test ran at all (a bad -Filter,
+  a missing testables entry or a test assembly that did not load; -AllowEmpty accepts it), 2 Unity or
+  Python was not found.
 
 .EXAMPLE
   scripts\run-tests.ps1
@@ -19,7 +21,8 @@ param(
     [string]$UnityVersion,
     [string]$ProjectDir = 'CIProject',
     [string]$ResultsDir = 'TestResults',
-    [string]$Filter
+    [string]$Filter,
+    [switch]$AllowEmpty
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,6 +73,7 @@ New-Item -ItemType Directory -Force $results | Out-Null
 
 $modes = if ($Mode -eq 'All') { @('EditMode', 'PlayMode') } else { @($Mode) }
 $failed = $false
+$total = 0
 foreach ($m in $modes) {
     $xml = Join-Path $results "$m-results.xml"
     $log = Join-Path $results "$m.log"
@@ -88,6 +92,7 @@ foreach ($m in $modes) {
     if (Test-Path $xml) {
         $run = ([xml](Get-Content $xml -Raw)).'test-run'
         Write-Host ("{0}: {1} passed, {2} failed, {3} skipped, of {4}" -f $m, $run.passed, $run.failed, $run.skipped, $run.total)
+        $total += [int]$run.total
         if ([int]$run.failed -gt 0 -or $code -ne 0) { $failed = $true }
     } else {
         Write-Host "${m}: no results file (Unity exit code $code)."
@@ -101,5 +106,9 @@ foreach ($m in $modes) {
     }
 }
 if ($failed) { exit 1 }
+if ($total -eq 0 -and -not $AllowEmpty) {
+    Write-Host "No tests ran (0 across $Mode). Check -Filter, the package's entry in testables, and that its test assembly loads. Pass -AllowEmpty to accept this."
+    exit 1
+}
 Write-Host 'All tests passed.'
 exit 0

@@ -37,8 +37,11 @@ TIME = re.compile(
     r"|\bDateTime(?:Offset)?\s*\.\s*(?:Now|UtcNow|Today)\b"
     r"|\bStopwatch\b"
     r"|\bEnvironment\s*\.\s*TickCount(?:64)?\b"
+    r"|\bTask\s*\.\s*Delay\b"
+    r"|\bAwaitable\s*\.\s*WaitForSecondsAsync\b"
 )
-COROUTINE = re.compile(r"\bStartCoroutine\s*\(")
+# Scheduling on the engine's clock: coroutines and InvokeRepeating (Invoke(name, t) is a delegate call too often to match).
+COROUTINE = re.compile(r"\bStartCoroutine\s*\(|(?<![\w.])(?:\w+\s*\.\s*)?InvokeRepeating\s*\(")
 DETERMINISM = (("random", RANDOM), ("time", TIME), ("coroutine", COROUTINE))
 IVT = re.compile(r'InternalsVisibleTo\s*\(\s*"([^"]*)"')
 
