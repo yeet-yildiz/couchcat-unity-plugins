@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "displayName": "CouchCat SplitScreen",
   "description": "Splits the screen between the local players on this machine (1 to 4), one viewport per player. Built on ILocalPlayerRegistry from com.couchcat.net.",
-  "unity": "6000.1",
+  "unity": "6000.3",
   "author": {
     "name": "CouchCat"
   },
   "dependencies": {
     "com.couchcat.net": "0.1.0"
+  },
+  "couchcat": {
+    "tier": 3
   }
 }

@@ -8,6 +8,6 @@ namespace CouchCat.Net.Local
     /// </summary>
     public sealed class LocalClock : IGameClock
     {
-        public double Now => Time.unscaledTimeAsDouble;
+        public double Now => Time.unscaledTimeAsDouble; // time-source: couch play has no network clock, real time by design
     }
 }

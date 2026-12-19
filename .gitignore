@@ -15,3 +15,9 @@
 *.user
 .DS_Store
 Thumbs.db
+
+# Local test results
+/TestResults/
+
+# Python
+__pycache__/
