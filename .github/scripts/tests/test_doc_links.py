@@ -64,6 +64,17 @@ class Links(RepoTest):
         write(self.root, "docs/A.md", "[![badge](img.svg)](README.md)\n")
         self.assertEqual([], self.problems())
 
+    def test_valid_markdown_that_is_not_a_broken_link(self):
+        write(self.root, "docs/B.md", "# B\n")
+        write(self.root, "docs/c.cs", "x\n")
+        cases = ["[a](B.md?plain=1)", "[a](B.md#L10)", "[a](c.cs#L1-L3)", "[a][r]\n\n[r]: <B.md>",
+                 "<!-- [a](gone.md) -->", "\\[not a link\\](gone.md)", "[a](mailto:x@y.z) [b](tel:1)", "<https://example.com>",
+                 "[a](B.md 'T') [b](B.md (T)) [c]( B.md )", "[a](../docs/) [b](.)"]
+        for text in cases:
+            with self.subTest(text):
+                write(self.root, "docs/A.md", text + "\n")
+                self.assertEqual([], self.problems())
+
     def test_repo_url_to_a_missing_path_is_flagged(self):
         write(self.root, "docs/A.md", "[x](https://github.com/yeet-yildiz/couchcat-unity-plugins/blob/main/nope/Missing.md)\n")
         self.assertEqual(1, len(self.problems()))

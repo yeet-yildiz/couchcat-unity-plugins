@@ -243,6 +243,10 @@ class DependencyRules(RepoTest):
         found = [f for f in self.findings() if f.check == "R4-third-party"]
         self.assertEqual([], [vp.format_finding(f) for f in found])
 
+    def test_r4_a_using_after_another_statement_on_the_same_line(self):
+        write(self.root, BETA + "/Runtime/OneLine.cs", "using System; using Mirror; class OneLine {}\n")
+        self.assertOnly("R4-third-party", self.findings())
+
     def test_r4_a_type_of_our_own_named_mirror_is_fine(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs",
               "public enum Mirror { Horizontal, Vertical }\nclass Use { Mirror m = Mirror.Horizontal; }\n")

@@ -24,7 +24,8 @@ RANDOM = re.compile(
     r"\bSystem\s*\.\s*Random\b"
     r"|\bUnityEngine\s*\.\s*Random\b"
     r"|\bnew\s+Random\s*\("
-    r"|(?<![\w.])Random\s*\.\s*(?:Range|value|seed|state|InitState|insideUnitCircle|insideUnitSphere"
+    r"|\bRandomNumberGenerator\b"
+    r"|(?<![\w.])Random\s*\.\s*(?:Shared|Range|value|seed|state|InitState|insideUnitCircle|insideUnitSphere"
     r"|onUnitSphere|rotation|rotationUniform|ColorHSV)\b"
     r"|\bGuid\s*\.\s*NewGuid\b"
 )
@@ -33,11 +34,12 @@ TIME = re.compile(
     r"(?<![\w.])(?:UnityEngine\s*\.\s*)?Time\s*\.\s*(?:time|timeAsDouble|unscaledTime|unscaledTimeAsDouble"
     r"|deltaTime|unscaledDeltaTime|smoothDeltaTime|fixedTime|fixedTimeAsDouble|fixedUnscaledTime"
     r"|fixedUnscaledTimeAsDouble|realtimeSinceStartup|realtimeSinceStartupAsDouble|timeSinceLevelLoad"
-    r"|timeSinceLevelLoadAsDouble|frameCount)\b"
+    r"|timeSinceLevelLoadAsDouble|frameCount|renderedFrameCount)\b"
     r"|\bDateTime(?:Offset)?\s*\.\s*(?:Now|UtcNow|Today)\b"
     r"|\bStopwatch\b"
     r"|\bEnvironment\s*\.\s*TickCount(?:64)?\b"
     r"|\bTask\s*\.\s*Delay\b"
+    r"|\bThread\s*\.\s*Sleep\b"
     r"|\bAwaitable\s*\.\s*WaitForSecondsAsync\b"
 )
 # Scheduling on the engine's clock: coroutines and InvokeRepeating (Invoke(name, t) is a delegate call too often to match).

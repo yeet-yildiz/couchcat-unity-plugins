@@ -14,10 +14,11 @@ SKIP_DIRS = {".git", "Library", "Sandbox", "TestResults", "artifacts", "node_mod
 # The destination of every inline link or image: `](target "title")`. Matching from the `](` means a
 # linked image, [![badge](img.svg)](target.md), yields both img.svg and target.md.
 TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?"""
-INLINE = re.compile(r"\]\(\s*<?([^)\s>]+)>?" + TITLE + r"\s*\)")
+INLINE = re.compile(r"(?<!\\)\]\(\s*<?([^)\s>]+)>?" + TITLE + r"\s*\)")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
-DEFINITION = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(\S+)", re.M)
+DEFINITION = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?", re.M)
 HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
+LINE_ANCHOR = re.compile(r"^L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?$")
 EXPLICIT = re.compile(r'<a\s[^>]*(?:name|id)="([^"]+)"', re.I)
 
 
@@ -53,8 +54,13 @@ def blank_code(text: str, inline: bool = True) -> str:
     return "\n".join(out)
 
 
+def blank_comments(text: str) -> str:
+    """Blanks <!-- ... --> (GitHub doesn't render links in them), keeping the line count."""
+    return re.sub(r"<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+
+
 def extract_links(text: str) -> list[tuple[int, str]]:
-    text = blank_code(text)
+    text = blank_comments(blank_code(text))
     links = []
     for pattern in (INLINE, DEFINITION):
         for m in pattern.finditer(text):
@@ -127,7 +133,7 @@ def check(root: Path, exclude: list[str] | None = None) -> list[tuple[Path, int,
             else:
                 base = root if target.startswith("/") else md.parent
             path_part, _, fragment = target.partition("#")
-            path_part = unquote(path_part)
+            path_part = unquote(path_part.split("?", 1)[0])  # ?plain=1 and friends are not part of the path
             if path_part == "":
                 dest = md
             else:
@@ -135,6 +141,8 @@ def check(root: Path, exclude: list[str] | None = None) -> list[tuple[Path, int,
                 if not dest.exists():
                     problems.append((md, line, f"link target '{target}' does not exist"))
                     continue
+            if fragment and LINE_ANCHOR.match(fragment):
+                continue  # #L10 or #L3-L9: GitHub's line links, not headings
             if fragment and dest.suffix == ".md" and dest.is_file():
                 if unquote(fragment).lower() not in {a.lower() for a in anchors_of(dest)}:
                     problems.append((md, line, f"'{dest.name}' has no heading for anchor '#{fragment}'"))

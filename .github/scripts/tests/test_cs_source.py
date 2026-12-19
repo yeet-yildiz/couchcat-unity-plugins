@@ -121,6 +121,12 @@ class Patterns(unittest.TestCase):
         self.assertEqual([], self.hits("DelayedTask.Run(); MyTask.Delay(3); Awaitable.NextFrameAsync();", cs.TIME))
         self.assertEqual([], self.hits("InvokeRepeatingly(x); Invoke(\"A\", 1f);", cs.COROUTINE))
 
+    def test_more_clocks_and_random_sources(self):
+        for text, pattern in (("Random.Shared.Next()", cs.RANDOM), ("System.Random.Shared.Next()", cs.RANDOM),
+                              ("RandomNumberGenerator.GetInt32(5)", cs.RANDOM), ("Thread.Sleep(5)", cs.TIME),
+                              ("var f = Time.renderedFrameCount;", cs.TIME)):
+            self.assertEqual([1], self.hits(text, pattern), text)
+
     def test_comments_and_strings_are_ignored(self):
         self.assertEqual([], self.hits('// Time.time\nvar s = "Random.Range(1,2)"; /* StartCoroutine(x) */', cs.TIME))
         self.assertEqual([], self.hits('var s = "Random.Range(1,2)";', cs.RANDOM))

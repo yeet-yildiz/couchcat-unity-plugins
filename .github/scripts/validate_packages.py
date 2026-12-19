@@ -389,7 +389,7 @@ def check_r3(ctx: Context, index: Index) -> None:
 # Third-party namespaces R4 keeps out of every package but the provider that owns them. The patterns
 # cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
 THIRD_PARTY_USING = re.compile(
-    r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
+    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
 THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
 # A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
 OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")

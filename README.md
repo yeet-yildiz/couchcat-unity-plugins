@@ -22,7 +22,7 @@ Unity can't pull git dependencies automatically, so also add any plugins it depe
 
 ### Running tests locally
 
-`scripts/run-tests.ps1` (Windows PowerShell) or `scripts/run-tests.sh` builds the CI project and runs the EditMode and PlayMode tests with the Unity version from `ci.yml`, then prints the pass/fail counts. Results and logs go to `TestResults/` (git-ignored). Options: `-Only <package>` / `--only`, `-Mode` / `--mode`, `-Filter` / `--filter`, `-UnityPath` / `--unity-path`. Close the Unity Editor first if it has the project open. Exit code 2 means Unity or Python was not found.
+`scripts/run-tests.ps1` (Windows PowerShell) or `scripts/run-tests.sh` builds the CI project and runs the EditMode and PlayMode tests with the Unity version from `ci.yml`, then prints the pass/fail counts. Results and logs go to `TestResults/` (git-ignored). Options: `-Only <package>` / `--only`, `-Mode` / `--mode`, `-Filter` / `--filter`, `-UnityPath` / `--unity-path`, `-AllowEmpty` / `--allow-empty`. A run in which no test ran at all fails (usually a bad filter or a test assembly that didn't load), unless you pass `-AllowEmpty`. It only works on this repo's own CI project, not on a game. Close the Unity Editor first if it has the project open. Exit code 2 means Unity or Python was not found.
 
 ```
 python3 .github/scripts/validate_packages.py
