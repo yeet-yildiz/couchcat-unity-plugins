@@ -392,6 +392,7 @@ THIRD_PARTY_USING = re.compile(
     r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
 THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
 # A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
+# A `global::Mirror.X` can only mean the real namespace, so it is still reported.
 OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")
 
 
@@ -425,7 +426,8 @@ def check_r4(ctx: Context, index: Index) -> None:
                     line = line_of(text, m.start(1))
                     if allowed or line in reported:
                         continue
-                    if pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types:
+                    if (pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types
+                            and not m.group(0).startswith("global::")):
                         continue
                     reported.add(line)
                     ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)

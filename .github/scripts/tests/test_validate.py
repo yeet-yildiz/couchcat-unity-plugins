@@ -257,6 +257,16 @@ class DependencyRules(RepoTest):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Sneaky.cs", "using Mirror;\nclass Sneaky {}\n")
         self.assertOnly("R4-third-party", self.findings())
 
+    def test_r4_a_type_named_steamworks_does_not_hide_a_global_use(self):
+        write(self.root, "Packages/com.couchcat.beta/Runtime/Decoy.cs",
+              "enum Steamworks { A }\n"
+              "class Decoy {\n"
+              "    Steamworks s = Steamworks.A;\n"
+              "    void Go() { global::Steamworks.SteamClient.Init(0); }\n"
+              "}\n")
+        found = [f for f in self.findings() if f.check == "R4-third-party"]
+        self.assertEqual([4], [f.line for f in found], [vp.format_finding(f) for f in found])
+
     def test_r4_the_unity_test_runner_guids_are_accepted(self):
         for guid in ("GUID:27619889b8ba8c24980f49ee34dbb44a", "GUID:0acc523941302664db1f4e527237feb3"):
             with self.subTest(guid):
