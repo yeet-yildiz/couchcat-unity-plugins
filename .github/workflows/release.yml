@@ -1,0 +1,21 @@
+name: Release check
+
+# One repo-wide tag per release, vX.Y.Z. Every package's version and in-repo dependencies must
+# equal it, and every CHANGELOG needs a "## [X.Y.Z]" heading. A per-package tag fails the format rule.
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    name: Check the tag against the packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate with the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 .github/scripts/validate_packages.py --release-tag "$TAG"
