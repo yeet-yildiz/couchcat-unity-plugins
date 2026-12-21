@@ -6,7 +6,7 @@ How to read this file: **P#, R#, D#** are the pitfalls, rules and decisions defi
 
 ## Workflow
 
-- **W1.** One issue, one branch, one PR. `main` is protected and CI must pass. Source: [README, Contributing](README.md#contributing).
+- **W1.** One issue, one branch, one PR. `main` is protected and CI must pass. Name the branch `<prefix>/<a-few-words>`, for example `ci/r4-global-qualified-names`, never just an issue number. Prefixes: `feature/` new functionality, `fix/` a bug fix, `ci/` checks, workflows and scripts, `docs/` docs only, `refactor/` no change in behaviour, `test/` tests only, `chore/` upkeep (dependencies, config, versions). Source: [README, Contributing](README.md#contributing), [issue #32](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/32).
 - **W2.** Keep a PR to about 400 runtime lines, and at most 600 runtime + docs lines added. Tests are not capped but are reported. Source: [issue #10](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10), P15. *Checked by* `pr-size` (warns).
 - **W3.** Before you push, run all three and paste the test summary into the PR. Source: [P7](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
   - `python3 .github/scripts/validate_packages.py`
@@ -15,6 +15,11 @@ How to read this file: **P#, R#, D#** are the pitfalls, rules and decisions defi
 - **W4.** Change the docs in the same PR: the package README, [SYSTEMS.md](SYSTEMS.md), `docs/`. Source: P9. *Checked by* `doc-links`.
 - **W5.** Releases use one repo-wide tag `vX.Y.Z`. Every package `version` and every in-repo dependency version equals it. Add a `## [Unreleased]` CHANGELOG entry for each changed package, and tick "breaking change" in the PR template when public API, package names, tiers or assembly names change. Source: [README, Contributing](README.md#contributing). *Checked by* `lockstep`, `changelog`, and the release workflow.
 - **W6.** Check levels live in [.github/couchcat-checks.json](.github/couchcat-checks.json). Flip a check to `fail` only when `main` is clean for it. Source: [issue #10](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
+
+## Review
+
+- **V1.** Draft every issue and PR (title, body and label) in chat and wait for the user to approve it before creating it on GitHub. Feedback on a draft isn't approval: revise the draft and show it again. Source: [issue #32](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/32).
+- **V2.** Create it with the label that matches its type: `bug` for a fix, `enhancement` for a new feature or check, `documentation` for docs only. Source: [issue #32](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/32).
 
 ## Package graph
 
