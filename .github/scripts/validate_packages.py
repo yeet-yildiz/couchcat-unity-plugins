@@ -389,11 +389,27 @@ def check_r3(ctx: Context, index: Index) -> None:
 # Third-party namespaces R4 keeps out of every package but the provider that owns them. The patterns
 # cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
 THIRD_PARTY_USING = re.compile(
-    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
-THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
+    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global\s*::\s*)?(?P<name>Mirror|Steamworks)\b",
+    re.M)
+THIRD_PARTY_QUALIFIED = re.compile(
+    r"(?<![\w.])(?P<alias>global\s*::\s*)?(?P<name>Mirror|Steamworks)\s*\.\s*\w")
 # A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
-# A `global::Mirror.X` can only mean the real namespace, so it is still reported.
+# `global::Mirror.X` is ours only when the package declares `Mirror` in the global namespace: a type outside any
+# namespace, or a top-level `namespace Mirror`. Declared anywhere else, `global::Mirror` means the real one.
 OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")
+FILE_SCOPED_NAMESPACE = re.compile(r"(?:^|[;}])\s*namespace\s+[\w.]+\s*;", re.M)
+
+
+def own_declarations(text: str) -> tuple[set[str], set[str]]:
+    """Mirror/Steamworks names a stripped source declares: anywhere, and in the global namespace."""
+    anywhere, in_global = set(), set()
+    file_scoped = FILE_SCOPED_NAMESPACE.search(text)
+    for m in OWN_TYPE.finditer(text):
+        anywhere.add(m.group(1))
+        depth = text.count("{", 0, m.start()) - text.count("}", 0, m.start())
+        if depth == 0 and not (file_scoped and file_scoped.start() < m.start()):
+            in_global.add(m.group(1))
+    return anywhere, in_global
 
 
 def check_r4(ctx: Context, index: Index) -> None:
@@ -417,20 +433,24 @@ def check_r4(ctx: Context, index: Index) -> None:
     for pkg in index.packages.values():
         sources = [(cs, strip(cs.read_text(encoding="utf-8-sig")))
                    for cs in sorted(pkg.dir.rglob("*.cs")) if not unity_ignores(cs, pkg.dir)]
-        own_types = {m.group(1) for _, text in sources for m in OWN_TYPE.finditer(text)}
+        own_types, own_global = set(), set()
+        for _, text in sources:
+            anywhere, in_global = own_declarations(text)
+            own_types |= anywhere
+            own_global |= in_global
         for cs, text in sources:
             reported = set()
             for pattern in (THIRD_PARTY_USING, THIRD_PARTY_QUALIFIED):
                 for m in pattern.finditer(text):
-                    allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
-                    line = line_of(text, m.start(1))
+                    name = m.group("name")
+                    allowed = pkg.name == MIRROR_PACKAGE if name == "Mirror" else pkg.name.endswith(".steam")
+                    line = line_of(text, m.start("name"))
                     if allowed or line in reported:
                         continue
-                    if (pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types
-                            and not m.group(0).startswith("global::")):
+                    if pattern is THIRD_PARTY_QUALIFIED and name in (own_global if m.group("alias") else own_types):
                         continue
                     reported.add(line)
-                    ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)
+                    ctx.add("R4-third-party", cs, f"uses {name} outside the package allowed to use it", line)
 
 
 # ---------------------------------------------------------------------------

@@ -257,15 +257,49 @@ class DependencyRules(RepoTest):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Sneaky.cs", "using Mirror;\nclass Sneaky {}\n")
         self.assertOnly("R4-third-party", self.findings())
 
-    def test_r4_a_type_named_steamworks_does_not_hide_a_global_use(self):
-        write(self.root, "Packages/com.couchcat.beta/Runtime/Decoy.cs",
-              "enum Steamworks { A }\n"
-              "class Decoy {\n"
-              "    Steamworks s = Steamworks.A;\n"
-              "    void Go() { global::Steamworks.SteamClient.Init(0); }\n"
-              "}\n")
+    def _r4_lines(self, source):
+        write(self.root, "Packages/com.couchcat.beta/Runtime/Decoy.cs", source)
         found = [f for f in self.findings() if f.check == "R4-third-party"]
-        self.assertEqual([4], [f.line for f in found], [vp.format_finding(f) for f in found])
+        return [f.line for f in found], [vp.format_finding(f) for f in found]
+
+    def test_r4_a_namespaced_type_named_steamworks_does_not_hide_a_global_use(self):
+        lines, msgs = self._r4_lines(
+            "namespace CouchCat.Beta {\n"
+            "    enum Steamworks { A }\n"
+            "    class Decoy {\n"
+            "        Steamworks s = Steamworks.A;\n"
+            "        void Go() { global::Steamworks.SteamClient.Init(0); }\n"
+            "    }\n"
+            "}\n")
+        self.assertEqual([5], lines, msgs)
+
+    def test_r4_a_file_scoped_namespace_counts_as_namespaced(self):
+        lines, msgs = self._r4_lines(
+            "namespace CouchCat.Beta;\n"
+            "enum Steamworks { A }\n"
+            "class Decoy { void Go() { global::Steamworks.SteamClient.Init(0); } }\n")
+        self.assertEqual([3], lines, msgs)
+
+    def test_r4_a_spaced_or_commented_global_alias_is_still_reported(self):
+        for call in ("global :: Steamworks.SteamClient.Init(0);", "global::/*x*/Steamworks.SteamClient.Init(0);"):
+            with self.subTest(call):
+                self.setUp()
+                lines, msgs = self._r4_lines(
+                    "namespace CouchCat.Beta { enum Steamworks { A }\n"
+                    "class Decoy { void Go() { " + call + " } } }\n")
+                self.assertEqual([2], lines, msgs)
+
+    def test_r4_global_on_our_own_top_level_type_is_fine(self):
+        lines, msgs = self._r4_lines(
+            "enum Mirror { H }\n"
+            "namespace CouchCat.Beta { class Use { object m = global::Mirror.H; } }\n")
+        self.assertEqual([], lines, msgs)
+
+    def test_r4_global_on_our_own_top_level_namespace_is_fine(self):
+        lines, msgs = self._r4_lines(
+            "namespace Mirror.Utils { class U {} }\n"
+            "namespace CouchCat.Beta { class Use { object u = new global::Mirror.Utils.U(); } }\n")
+        self.assertEqual([], lines, msgs)
 
     def test_r4_the_unity_test_runner_guids_are_accepted(self):
         for guid in ("GUID:27619889b8ba8c24980f49ee34dbb44a", "GUID:0acc523941302664db1f4e527237feb3"):
