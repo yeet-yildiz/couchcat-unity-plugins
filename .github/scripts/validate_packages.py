@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import doc_links
-from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, line_of, scan, strip
+from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, line_of, scan, scope_at, scopes, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"
@@ -391,8 +391,21 @@ def check_r3(ctx: Context, index: Index) -> None:
 THIRD_PARTY_USING = re.compile(
     r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
 THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
-# A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
-OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")
+# A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours where C# would find it: in the
+# namespace or type that declares it and everything nested inside. `namespace A.Mirror` declares Mirror in A.
+OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record(?:\s+(?:class|struct))?)\s+(Mirror|Steamworks)\b")
+OWN_NAMESPACE = re.compile(r"\bnamespace\s+(\w+(?:\s*\.\s*\w+)*)")
+
+
+def own_declarations(text: str) -> set[tuple[str, tuple[str, ...]]]:
+    """(name, path it is declared in) for each Mirror or Steamworks type or namespace in stripped C#."""
+    changes = scopes(text)
+    found = {(m.group(1), scope_at(changes, m.start())) for m in OWN_TYPE.finditer(text)}
+    for m in OWN_NAMESPACE.finditer(text):
+        outer = scope_at(changes, m.start())
+        segments = re.split(r"\s*\.\s*", m.group(1))
+        found |= {(s, outer + tuple(segments[:i])) for i, s in enumerate(segments) if s in ("Mirror", "Steamworks")}
+    return found
 
 
 def check_r4(ctx: Context, index: Index) -> None:
@@ -416,8 +429,9 @@ def check_r4(ctx: Context, index: Index) -> None:
     for pkg in index.packages.values():
         sources = [(cs, strip(cs.read_text(encoding="utf-8-sig")))
                    for cs in sorted(pkg.dir.rglob("*.cs")) if not unity_ignores(cs, pkg.dir)]
-        own_types = {m.group(1) for _, text in sources for m in OWN_TYPE.finditer(text)}
+        own = set().union(*(own_declarations(text) for _, text in sources))
         for cs, text in sources:
+            changes = scopes(text)
             reported = set()
             for pattern in (THIRD_PARTY_USING, THIRD_PARTY_QUALIFIED):
                 for m in pattern.finditer(text):
@@ -425,10 +439,17 @@ def check_r4(ctx: Context, index: Index) -> None:
                     line = line_of(text, m.start(1))
                     if allowed or line in reported:
                         continue
-                    if pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types:
+                    if pattern is THIRD_PARTY_QUALIFIED and _is_own(m, own, scope_at(changes, m.start())):
                         continue
                     reported.add(line)
                     ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)
+
+
+def _is_own(m: re.Match, own: set[tuple[str, tuple[str, ...]]], use: tuple[str, ...]) -> bool:
+    """A qualified use binds to our declaration if one is in an enclosing scope; `global::X` only to a global one."""
+    if "global::" in m.group(0):
+        return (m.group(1), ()) in own
+    return any((m.group(1), use[:i]) in own for i in range(len(use) + 1))
 
 
 # ---------------------------------------------------------------------------

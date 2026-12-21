@@ -9,6 +9,7 @@ C# 11 raw string literals (triple quotes) are not handled; Unity 6 compiles C# 9
 """
 from __future__ import annotations
 
+import bisect
 import re
 
 # Unity's scene lookups. `transform.Find`, `List.Find`, `AssetDatabase.FindAssets` and our own
@@ -169,6 +170,57 @@ def strip(text: str, keep_strings: bool = False) -> str:
 def line_of(text: str, offset: int) -> int:
     """1-based line number of a character offset."""
     return text.count("\n", 0, offset) + 1
+
+
+_SCOPE_TOKEN = re.compile(
+    r"\bnamespace\s+(?P<ns>\w+(?:\s*\.\s*\w+)*)\s*(?P<ns_end>[{;])"
+    r"|\b(?:record(?:\s+(?:class|struct))?|class|struct|interface|enum)\s+(?P<type>\w+)"
+    r"|(?P<brace>[{};])"
+)
+
+
+def scopes(stripped: str) -> list[tuple[int, tuple[str, ...]]]:
+    """Where the enclosing namespace and type change in comment- and string-stripped C#.
+
+    Returns (offset, path) pairs in order: from `offset` on, code sits in `path`, the namespace
+    segments then the names of the enclosing types. Unnamed blocks (methods, lambdas) add nothing.
+    Use `scope_at` to look an offset up."""
+    changes = [(0, ())]
+    stack: list[tuple[str, ...]] = []  # segments each open brace added
+    file_ns: tuple[str, ...] = ()      # a file-scoped `namespace X;`
+    pending: tuple[str, ...] | None = None
+
+    def path() -> tuple[str, ...]:
+        return file_ns + tuple(s for added in stack for s in added)
+
+    for m in _SCOPE_TOKEN.finditer(stripped):
+        if m.group("ns"):
+            segments = tuple(re.split(r"\s*\.\s*", m.group("ns")))
+            if m.group("ns_end") == "{":
+                stack.append(segments)
+            else:
+                file_ns = segments
+            pending = None
+            changes.append((m.end(), path()))
+        elif m.group("type"):
+            if pending is None:  # `where T : class` after the name must not rename the type
+                pending = (m.group("type"),)
+        elif m.group("brace") == "{":
+            stack.append(pending or ())
+            pending = None
+            changes.append((m.end(), path()))
+        elif m.group("brace") == "}":
+            if stack:
+                stack.pop()
+            changes.append((m.end(), path()))
+        else:  # `;` ends a bodiless declaration such as `record R(int X);`
+            pending = None
+    return changes
+
+
+def scope_at(changes: list[tuple[int, tuple[str, ...]]], offset: int) -> tuple[str, ...]:
+    """The path `scopes` reports for a character offset."""
+    return changes[bisect.bisect_right(changes, offset, key=lambda c: c[0]) - 1][1]
 
 
 def has_marker(raw_lines: list[str], line: int, name: str, end_line: int | None = None) -> bool:

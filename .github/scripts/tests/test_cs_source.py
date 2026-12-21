@@ -132,5 +132,23 @@ class Patterns(unittest.TestCase):
         self.assertEqual([], self.hits('var s = "Random.Range(1,2)";', cs.RANDOM))
 
 
+
+class Scopes(unittest.TestCase):
+    def at(self, text, marker):
+        return cs.scope_at(cs.scopes(text), text.index(marker))
+
+    def test_block_namespaces_and_types(self):
+        text = "namespace A.B { class C<T> where T : class { void F() { X; } } Y; } Z;"
+        self.assertEqual(("A", "B", "C"), self.at(text, "X"))
+        self.assertEqual(("A", "B"), self.at(text, "Y"))
+        self.assertEqual((), self.at(text, "Z"))
+
+    def test_file_scoped_namespace(self):
+        self.assertEqual(("A", "B", "S"), self.at("namespace A . B;\nrecord struct S { X; }", "X"))
+
+    def test_bodiless_record_does_not_name_the_next_block(self):
+        self.assertEqual(("N",), self.at("namespace N { record R(int I); void F() { X; } }", "X"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from helpers import RepoTest, SCRIPTS, all_fail_config, edit_json, ids, write
 import validate_packages as vp
@@ -251,6 +252,40 @@ class DependencyRules(RepoTest):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs",
               "public enum Mirror { Horizontal, Vertical }\nclass Use { Mirror m = Mirror.Horizontal; }\n")
         self.assertClean(self.findings())
+
+    def test_r4_a_type_named_steamworks_in_another_namespace_does_not_hide_a_use(self):
+        write(self.root, BETA + "/Runtime/Decoy.cs",
+              "namespace CouchCat.Beta.Ui { enum Steamworks { A } class InUi { object o = Steamworks.A; } }\n")
+        write(self.root, BETA + "/Runtime/Join.cs",
+              "namespace CouchCat.Beta.Net { class Join { void F() { Steamworks.SteamClient.Init(0); } } }\n")
+        found = self.findings()
+        self.assertOnly("R4-third-party", found)
+        self.assertEqual(["Join.cs"], [Path(f.path).name for f in found])
+
+    def test_r4_an_own_type_counts_in_nested_namespaces_and_types_only(self):
+        cases = (
+            ("namespace CouchCat.Beta { enum Mirror { A } }",
+             "namespace CouchCat.Beta.Ui { class U { object o = Mirror.A; } }", True),
+            ("namespace CouchCat.Beta;\nenum Mirror { A }",
+             "namespace CouchCat.Beta.Ui;\nclass U { object o = Mirror.A; }", True),
+            ("namespace CouchCat.Mirror.Ui { class X {} }",
+             "namespace CouchCat.Beta { class U { object o = Mirror.Ui.X; } }", True),
+            ("namespace CouchCat.Beta { class Outer { enum Mirror { A } object o = Mirror.A; } }", "", True),
+            ("namespace CouchCat.Beta { class Outer { enum Mirror { A } } }",
+             "namespace CouchCat.Beta { class Other { object o = Mirror.A; } }", False),
+            ("namespace CouchCat.Beta { enum Mirror { A } }",
+             "namespace CouchCat.Beta { class U { object o = global::Mirror.A; } }", False),
+            ("enum Mirror { A }", "namespace CouchCat.Beta { class U { object o = global::Mirror.A; } }", True),
+        )
+        for decl, use, fine in cases:
+            with self.subTest(decl=decl, use=use):
+                self.setUp()
+                write(self.root, BETA + "/Runtime/Decl.cs", decl + "\n")
+                write(self.root, BETA + "/Runtime/Use.cs", use + "\n")
+                if fine:
+                    self.assertClean(self.findings())
+                else:
+                    self.assertOnly("R4-third-party", self.findings())
 
     def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")
