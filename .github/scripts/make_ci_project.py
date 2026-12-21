@@ -64,6 +64,9 @@ def main(argv=None):
     names = closure(packages, args.only) if args.only else sorted(packages)
     testables = [args.only] if args.only else names
     project = (root / args.project_dir).resolve()
+    if project == root:
+        print("error: --project-dir must be a folder inside this repo, not the repo root")
+        return 2
     if root not in project.parents:
         print(f"error: {project} is outside this repo; refusing to overwrite its manifest")
         return 2
