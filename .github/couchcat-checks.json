@@ -30,6 +30,7 @@
     "27619889b8ba8c24980f49ee34dbb44a": "UnityEngine.TestRunner",
     "6055be8ebefd69e48b49212b09b47b2f": "Unity.TextMeshPro",
     "2bafac87e7f4b9b418d9448d219b01ab": "UnityEngine.UI",
-    "0acc523941302664db1f4e527237feb3": "UnityEditor.TestRunner"
+    "0acc523941302664db1f4e527237feb3": "UnityEditor.TestRunner",
+    "75469ad4d38634e559750d17036d5f7c": "Unity.InputSystem"
   }
 }
