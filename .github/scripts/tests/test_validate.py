@@ -2,7 +2,6 @@ import json
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 from helpers import RepoTest, SCRIPTS, all_fail_config, edit_json, ids, write
 import validate_packages as vp
@@ -253,39 +252,110 @@ class DependencyRules(RepoTest):
               "public enum Mirror { Horizontal, Vertical }\nclass Use { Mirror m = Mirror.Horizontal; }\n")
         self.assertClean(self.findings())
 
-    def test_r4_a_type_named_steamworks_in_another_namespace_does_not_hide_a_use(self):
-        write(self.root, BETA + "/Runtime/Decoy.cs",
-              "namespace CouchCat.Beta.Ui { enum Steamworks { A } class InUi { object o = Steamworks.A; } }\n")
-        write(self.root, BETA + "/Runtime/Join.cs",
-              "namespace CouchCat.Beta.Net { class Join { void F() { Steamworks.SteamClient.Init(0); } } }\n")
+    REAL = "class Use { void F() { Steamworks.SteamClient.Init(0); } }"  # Facepunch, unless something of ours comes first
+
+    def _r4(self, *sources, **files):
+        """The files R4 reports when these sources are added to beta's runtime (or `files`, by path in beta)."""
+        self.setUp()
+        files = {**{f"Runtime/File{i}.cs": text for i, text in enumerate(sources)}, **files}
+        for rel, text in files.items():
+            write(self.root, f"{BETA}/{rel}", text + "\n")
+        found = self.findings()
+        self.assertLessEqual(ids(found), {"R4-third-party"}, [vp.format_finding(f) for f in found])
+        return [(f.path[len(BETA) + 1:], f.line) for f in found]
+
+    # The expectations below were checked with Unity 6000.3's C# compiler and a DLL that has a Steamworks namespace.
+
+    def test_r4_reports_what_binds_to_the_real_namespace(self):
+        ui = "namespace CouchCat.Beta.Ui { public enum Steamworks { A } }"
+        net = "namespace CouchCat.Beta.Net { %s }"
+        for name, sources in {
+            "own type in a sibling namespace": (ui, net % self.REAL),
+            "own type nested in another type": ("class Outer { enum Steamworks { A } }", self.REAL),
+            "own type imported at the top of the file": (ui, "using CouchCat.Beta.Ui; " + net % self.REAL),
+            "own type imported by another namespace block": (
+                ui, "namespace CouchCat.Beta.Net { using CouchCat.Beta.Ui; } " + net % self.REAL),
+            "a using imports types, not namespaces": (
+                "namespace CouchCat.Steamworks { }", "namespace Beta { using CouchCat; " + self.REAL + " }"),
+            "own generic type": ("class Steamworks<T> { }", self.REAL),
+            "own type in the generic type of the same name": ("class Use { enum Steamworks { A } }",
+                                                              self.REAL.replace("class Use", "class Use<T>")),
+            "own type only in some builds": ("#if X\nenum Steamworks { A }\n#endif", self.REAL),
+            "a region is not a declaration": ("#region enum Steamworks\n#endregion", self.REAL),
+            "global:: with a namespaced type": (
+                "namespace CouchCat.Beta { enum Steamworks { A } }",
+                "namespace CouchCat.Beta { " + self.REAL.replace("Steamworks", "global::Steamworks") + " }"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([("Runtime/File1.cs", 1)], self._r4(*sources))
+
+    def test_r4_reports_every_spelling_of_global(self):
+        for alias in ("global::", "global :: ", "global::/*x*/", "global::@"):
+            with self.subTest(alias):
+                use = self.REAL.replace("Steamworks", alias + "Steamworks")
+                self.assertEqual([("Runtime/File0.cs", 2)],
+                                 self._r4("namespace CouchCat.Beta { enum Steamworks { A }\n" + use + " }"))
+                self.assertEqual([("Runtime/File0.cs", 1)], self._r4(f"using {alias}Steamworks;"))
+
+    def test_r4_a_top_level_namespace_adds_to_the_real_one(self):
+        for decoy in ("namespace Steamworks { }", "namespace Steamworks.Decoy { }", "namespace @Steamworks { }",
+                      "#if X\nnamespace Steamworks { }\n#endif"):
+            with self.subTest(decoy):
+                line = decoy.count("\n", 0, decoy.index("Steamworks")) + 1
+                self.assertEqual([("Runtime/File0.cs", line), ("Runtime/File1.cs", 1)], self._r4(decoy, self.REAL))
+
+    def test_r4_accepts_our_own_types_and_namespaces(self):
+        ui = "namespace CouchCat.Beta.Ui { enum Mirror { H } }"
+        use = "class Use { object o = Mirror.H; }"
+        net = "namespace CouchCat.Beta.Net { %s }"
+        for name, sources in {
+            "same namespace": (ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "enclosing namespace": ("namespace CouchCat.Beta { enum Mirror { H } }", net % use),
+            "file-scoped namespaces": ("namespace CouchCat.Beta;\nenum Mirror { H }", "namespace CouchCat.Beta.Net;\n" + use),
+            "enclosing type": ("class Outer { enum Mirror { H } " + use + " }",),
+            "other part of a partial type": ("partial class Use { enum Mirror { H } }", "partial " + use),
+            "global namespace": ("enum Mirror { H }", net % use),
+            "global:: with a type in the global namespace": ("enum Mirror { H }", net % use.replace("Mirror", "global::Mirror")),
+            "namespace that ends in Mirror": ("namespace CouchCat.Mirror { enum H { } }", net % use),
+            "using inside the namespace": (ui, net % ("using CouchCat.Beta.Ui; " + use)),
+            "using at the top of the file": (ui, "using CouchCat.Beta.Ui;\n" + net % use),
+            "after a namespace opened in both branches of an #if": (
+                "#if X\nnamespace A {\n#else\nnamespace B {\n#endif\nclass C { }\n}\n" + ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "more of the name": (ui, net % use.replace("Mirror", "Ui.Mirror")),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([], self._r4(*sources))
+
+    def test_r4_an_own_steamworks_shadows_the_real_one_from_inside_a_namespace(self):
+        use = "class Use { object o = Steamworks.A; }"
+        self.assertEqual([], self._r4("namespace CouchCat.Beta.Ui { enum Steamworks { A } }",
+                                      "namespace CouchCat.Beta.Net { using CouchCat.Beta.Ui; " + use + " }"))
+
+    def test_r4_own_types_of_other_assemblies(self):
+        def lines(access, declared, used):
+            return self._r4(**{declared + "/Decl.cs": f"namespace CouchCat.Beta {{ {access} enum Steamworks {{ A }} }}",
+                               used + "/Use.cs": "namespace CouchCat.Beta { " + self.REAL + " }"})
+        self.assertEqual([], lines("public", "Runtime", "Tests/Editor"))
+        self.assertEqual([("Tests/Editor/Use.cs", 1)], lines("internal", "Runtime", "Tests/Editor"))
+        self.assertEqual([("Runtime/Use.cs", 1)], lines("public", "Tests/Editor", "Runtime"))
+
+    def test_r4_an_asmref_puts_a_file_in_the_assembly_it_names(self):
+        def lines(reference):
+            return self._r4(**{"Runtime/Decl.cs": "namespace CouchCat.Beta { enum Steamworks { A } }",
+                               "Tests/Editor/Ref/Ref.asmref": json.dumps(reference),
+                               "Tests/Editor/Ref/Use.cs": "namespace CouchCat.Beta { " + self.REAL + " }"})
+        self.assertEqual([], lines({"reference": "CouchCat.Beta"}))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines({"reference": "Somebody.Else"}))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines([]))
+
+    def test_r4_says_how_to_name_an_own_type_it_cannot_see(self):
+        write(self.root, BETA + "/Runtime/Base.cs", "class Base { protected enum Mirror { H } }\n")
+        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object o = Mirror.H; object p = Base.Mirror.H; }\n")
         found = self.findings()
         self.assertOnly("R4-third-party", found)
-        self.assertEqual(["Join.cs"], [Path(f.path).name for f in found])
-
-    def test_r4_an_own_type_counts_in_nested_namespaces_and_types_only(self):
-        cases = (
-            ("namespace CouchCat.Beta { enum Mirror { A } }",
-             "namespace CouchCat.Beta.Ui { class U { object o = Mirror.A; } }", True),
-            ("namespace CouchCat.Beta;\nenum Mirror { A }",
-             "namespace CouchCat.Beta.Ui;\nclass U { object o = Mirror.A; }", True),
-            ("namespace CouchCat.Mirror.Ui { class X {} }",
-             "namespace CouchCat.Beta { class U { object o = Mirror.Ui.X; } }", True),
-            ("namespace CouchCat.Beta { class Outer { enum Mirror { A } object o = Mirror.A; } }", "", True),
-            ("namespace CouchCat.Beta { class Outer { enum Mirror { A } } }",
-             "namespace CouchCat.Beta { class Other { object o = Mirror.A; } }", False),
-            ("namespace CouchCat.Beta { enum Mirror { A } }",
-             "namespace CouchCat.Beta { class U { object o = global::Mirror.A; } }", False),
-            ("enum Mirror { A }", "namespace CouchCat.Beta { class U { object o = global::Mirror.A; } }", True),
-        )
-        for decl, use, fine in cases:
-            with self.subTest(decl=decl, use=use):
-                self.setUp()
-                write(self.root, BETA + "/Runtime/Decl.cs", decl + "\n")
-                write(self.root, BETA + "/Runtime/Use.cs", use + "\n")
-                if fine:
-                    self.assertClean(self.findings())
-                else:
-                    self.assertOnly("R4-third-party", self.findings())
+        self.assertIn("If you mean your own Mirror, write more of its name", found[0].msg)
+        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object p = Base.Mirror.H; }\n")
+        self.assertClean(self.findings())
 
     def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")
@@ -460,6 +530,12 @@ class AllowedGuidsConfig(RepoTest):
         config, problems = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
         self.assertEqual([], problems)
         self.assertIn("0acc523941302664db1f4e527237feb3", config["allowedGuids"])
+
+    def test_an_input_system_reference_by_guid_passes_r4(self):
+        config, _ = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef",
+                  lambda d: d["references"].append("GUID:75469ad4d38634e559750d17036d5f7c"))
+        self.assertNotIn("R4-third-party", ids(self.findings(config)))
 
     def test_a_list_is_rejected(self):
         config = all_fail_config()

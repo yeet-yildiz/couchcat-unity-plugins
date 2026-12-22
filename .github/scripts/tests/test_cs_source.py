@@ -132,22 +132,74 @@ class Patterns(unittest.TestCase):
         self.assertEqual([], self.hits('var s = "Random.Range(1,2)";', cs.RANDOM))
 
 
-
 class Scopes(unittest.TestCase):
-    def at(self, text, marker):
-        return cs.scope_at(cs.scopes(text), text.index(marker))
+    def at(self, text, marker="HERE"):
+        return cs.Scopes(text).at(text.index(marker))[0]
+
+    def declared(self, text):
+        return [(d.name, d.path) for d in cs.Scopes(text).declarations if d.is_type]
 
     def test_block_namespaces_and_types(self):
-        text = "namespace A.B { class C<T> where T : class { void F() { X; } } Y; } Z;"
+        text = "namespace A.B { class C { void F() { X; } } Y; } Z;"
         self.assertEqual(("A", "B", "C"), self.at(text, "X"))
         self.assertEqual(("A", "B"), self.at(text, "Y"))
         self.assertEqual((), self.at(text, "Z"))
 
     def test_file_scoped_namespace(self):
-        self.assertEqual(("A", "B", "S"), self.at("namespace A . B;\nrecord struct S { X; }", "X"))
+        self.assertEqual(("A", "B", "S"), self.at("namespace A . B;\nrecord struct S { HERE; }"))
 
     def test_bodiless_record_does_not_name_the_next_block(self):
-        self.assertEqual(("N",), self.at("namespace N { record R(int I); void F() { X; } }", "X"))
+        self.assertEqual(("N",), self.at("namespace N { record R(int I); void F() { HERE; } }"))
+
+    def test_a_constraint_does_not_rename_the_type(self):
+        self.assertEqual(("C`2",), self.at("class C<T, U> where T : class where U : struct { HERE; }"))
+
+    def test_a_generic_type_is_not_the_plain_one(self):
+        self.assertEqual([("A", ()), ("A`1", ())], self.declared("class A { } class A<T> { }"))
+
+    def test_verbatim_names(self):
+        self.assertEqual([("C", ("A", "B"))], self.declared("namespace @A.@B { class @C { } }"))
+
+    def test_namespace_segments_are_declared_in_their_parents(self):
+        found = [(d.name, d.path) for d in cs.Scopes("namespace A.B { }").declarations]
+        self.assertEqual([("A", ()), ("B", ("A",))], found)
+
+    def test_public_and_nested(self):
+        found = cs.Scopes("public static partial class A { public enum B { } } internal class C { } class D { }").declarations
+        self.assertEqual([("A", True, False), ("B", True, True), ("C", False, False), ("D", False, False)],
+                         [(d.name, d.is_public, d.in_type) for d in found])
+
+    def test_usings(self):
+        text = "using A;\nusing static B.C;\nusing D = E;\nnamespace N { using global::F.G; HERE; }\nnamespace M { THERE; }"
+        scopes = cs.Scopes(text)
+        self.assertEqual([("A",)], scopes.file_usings)
+        self.assertEqual([("F", "G")], scopes.at(text.index("HERE"))[1])
+        self.assertEqual([], scopes.at(text.index("THERE"))[1])
+
+    def test_a_region_name_is_not_code(self):
+        self.assertEqual([("C", ())], self.declared("#region class Helpers {\nclass C { }\n#endregion"))
+
+    def test_each_if_branch_starts_from_the_same_scope(self):
+        text = "#if X\nnamespace A {\nONE;\n#elif Y\nnamespace B {\nTWO;\n#else\nnamespace C {\nTHREE;\n#endif\nFOUR;\n}\nnamespace D { FIVE; }"
+        self.assertEqual([("A",), ("B",), ("C",), ("?",), ("D",)],
+                         [self.at(text, m) for m in ("ONE", "TWO", "THREE", "FOUR", "FIVE")])
+
+    def test_an_if_without_else_may_open_and_close_a_block(self):
+        text = "#if X\nnamespace A {\n#endif\nONE;\n#if X\n}\n#endif\nTWO;"
+        self.assertEqual([("?",), ()], [self.at(text, m) for m in ("ONE", "TWO")])
+
+    def test_branches_that_agree_keep_their_names(self):
+        self.assertEqual(("A",), self.at("#if X\nclass A : B {\n#else\nclass A {\n#endif\nHERE; }"))
+
+    def test_only_unconditional_declarations_and_usings_are_certain(self):
+        scopes = cs.Scopes("#if X\nusing A;\nclass B { }\n#endif\nclass C { }")
+        self.assertEqual([], scopes.file_usings)
+        self.assertEqual([("B", False), ("C", True)], [(d.name, d.is_certain) for d in scopes.declarations])
+
+    def test_unbalanced_source_does_not_crash(self):
+        for text in ("}", "#endif", "#else", "#if X\n}", "class", "namespace A {", ""):
+            with self.subTest(text):
+                cs.Scopes(text).at(0)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,18 @@ UnityEngine.Time;`, type aliases other than `= UnityEngine.Random`, and reflecti
 positives: `new Random(` also matches Unity.Mathematics.Random, and a user type named `Time` with
 a member named `time`. The planned Roslyn analyzer (#24) is the real answer.
 
+`Scopes` finds the enclosing namespaces and types for R4. It only vouches for what it can see, so
+these make R4 report a type that is really ours: one inherited from a base class or imported by
+`using static`, one declared or imported inside #if, a `using` with a relative name, and an
+`internal` type or a namespace of another assembly.
+
 C# 11 raw string literals (triple quotes) are not handled; Unity 6 compiles C# 9.
 """
 from __future__ import annotations
 
 import bisect
 import re
+from typing import NamedTuple
 
 # Unity's scene lookups. `transform.Find`, `List.Find`, `AssetDatabase.FindAssets` and our own
 # `FindProblems` are not flagged.
@@ -172,55 +178,125 @@ def line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
+_NAME = r"@?\w+(?:\s*\.\s*@?\w+)*"
 _SCOPE_TOKEN = re.compile(
-    r"\bnamespace\s+(?P<ns>\w+(?:\s*\.\s*\w+)*)\s*(?P<ns_end>[{;])"
-    r"|\b(?:record(?:\s+(?:class|struct))?|class|struct|interface|enum)\s+(?P<type>\w+)"
-    r"|(?P<brace>[{};])"
+    r"^[ \t]*#[ \t]*(?P<directive>\w+)[^\n]*"
+    rf"|\bnamespace\s+(?P<namespace>{_NAME})\s*(?P<opens>[{{;])"
+    rf"|\busing\s+(?:global\s*::\s*)?(?P<using>{_NAME})\s*;"
+    r"|(?P<public>\bpublic\s+(?:(?:new|static|abstract|sealed|readonly|ref|unsafe|partial)\s+)*)?"
+    r"\b(?:record(?:\s+(?:class|struct))?|class|struct|interface|enum)\s+@?(?P<type>\w+)\s*(?P<generic><[^<>{;]*>)?"
+    r"|(?P<brace>[{};])",
+    re.M,
 )
+_UNKNOWN = "?"  # a scope that depends on which #if branch is compiled; never equal to a real name
+
+Names = tuple[str, ...]
 
 
-def scopes(stripped: str) -> list[tuple[int, tuple[str, ...]]]:
-    """Where the enclosing namespace and type change in comment- and string-stripped C#.
-
-    Returns (offset, path) pairs in order: from `offset` on, code sits in `path`, the namespace
-    segments then the names of the enclosing types. Unnamed blocks (methods, lambdas) add nothing.
-    Use `scope_at` to look an offset up."""
-    changes = [(0, ())]
-    stack: list[tuple[str, ...]] = []  # segments each open brace added
-    file_ns: tuple[str, ...] = ()      # a file-scoped `namespace X;`
-    pending: tuple[str, ...] | None = None
-
-    def path() -> tuple[str, ...]:
-        return file_ns + tuple(s for added in stack for s in added)
-
-    for m in _SCOPE_TOKEN.finditer(stripped):
-        if m.group("ns"):
-            segments = tuple(re.split(r"\s*\.\s*", m.group("ns")))
-            if m.group("ns_end") == "{":
-                stack.append(segments)
-            else:
-                file_ns = segments
-            pending = None
-            changes.append((m.end(), path()))
-        elif m.group("type"):
-            if pending is None:  # `where T : class` after the name must not rename the type
-                pending = (m.group("type"),)
-        elif m.group("brace") == "{":
-            stack.append(pending or ())
-            pending = None
-            changes.append((m.end(), path()))
-        elif m.group("brace") == "}":
-            if stack:
-                stack.pop()
-            changes.append((m.end(), path()))
-        else:  # `;` ends a bodiless declaration such as `record R(int X);`
-            pending = None
-    return changes
+class Block(NamedTuple):
+    """What one open `{` adds to the scope. A method body or lambda adds nothing."""
+    names: Names = ()
+    is_type: bool = False
+    usings: tuple[Names, ...] = ()
 
 
-def scope_at(changes: list[tuple[int, tuple[str, ...]]], offset: int) -> tuple[str, ...]:
-    """The path `scopes` reports for a character offset."""
-    return changes[bisect.bisect_right(changes, offset, key=lambda c: c[0]) - 1][1]
+class Declaration(NamedTuple):
+    """A type, or one segment of a namespace."""
+    name: str           # a generic type has its parameter count appended, `Foo`1`: C# never confuses it with `Foo`
+    path: Names          # the namespaces and types around it
+    offset: int
+    is_type: bool
+    is_public: bool     # `public` itself; the types around it may not be
+    in_type: bool       # nested in another type
+    is_certain: bool    # False inside #if: some builds don't have it
+
+
+class Scopes:
+    """The namespaces, types and `using` directives of comment- and string-stripped C#.
+
+    `at(offset)` gives the scope of a position. Attributes: `declarations`, and `file_usings`, the
+    namespaces imported at the top of the file. `using static` and aliases are not followed, and a
+    `using` inside #if is left out."""
+
+    def __init__(self, stripped: str):
+        self.declarations: list[Declaration] = []
+        self.file_usings: list[Names] = []
+        self._offsets = [0]
+        self._stacks: list[tuple[Block, ...]] = [()]
+        stack: tuple[Block, ...] = ()
+        pending: Block | None = None  # a type header whose `{` has not come yet
+        branches = []                 # per open #if: [stack before it, stack after each branch, seen #else]
+
+        for m in _SCOPE_TOKEN.finditer(stripped):
+            path = _path(stack)
+            certain = not branches and _UNKNOWN not in path
+            in_type = any(block.is_type for block in stack)
+            if m["directive"]:
+                stack = self._directive(m["directive"], stack, branches)
+            elif m["namespace"]:
+                names = _split(m["namespace"])
+                for i, name in enumerate(names):
+                    self.declarations.append(Declaration(name, path + names[:i], m.start("namespace"),
+                                                         False, True, in_type, certain))
+                # A file-scoped `namespace X;` stays open to the end of the file.
+                stack += (Block(names),)
+            elif m["using"]:
+                if certain and not stack:
+                    self.file_usings.append(_split(m["using"]))
+                elif certain:
+                    top = stack[-1]
+                    stack = stack[:-1] + (top._replace(usings=top.usings + (_split(m["using"]),)),)
+            elif m["type"]:
+                if pending is None:  # `where T : class` after the name must not rename the type
+                    name = m["type"] + (f"`{m['generic'].count(',') + 1}" if m["generic"] else "")
+                    self.declarations.append(Declaration(name, path, m.start("type"),
+                                                         True, bool(m["public"]), in_type, certain))
+                    pending = Block((name,), is_type=True)
+            elif m["brace"] == "{":
+                stack += (pending or Block(),)
+                pending = None
+            elif m["brace"] == "}":
+                stack = stack[:-1]
+            else:  # `;` ends a bodiless declaration such as `record R(int X);`
+                pending = None
+            self._offsets.append(m.end())
+            self._stacks.append(stack)
+
+    @staticmethod
+    def _directive(name: str, stack: tuple[Block, ...], branches: list) -> tuple[Block, ...]:
+        """The open blocks after a preprocessor line. Every branch starts from the blocks before the #if."""
+        if name == "if":
+            branches.append([stack, [], False])
+        elif name in ("elif", "else") and branches:
+            before, ends, _ = branches[-1]
+            ends.append(stack)
+            branches[-1][2] = name == "else"
+            return before
+        elif name == "endif" and branches:
+            before, ends, has_else = branches.pop()
+            ends.append(stack)
+            if not has_else:
+                ends.append(before)
+            # Go on with the first branch's depth, but only trust the blocks that all branches agree on.
+            same = 0
+            while all(len(end) > same and end[same] == ends[0][same] for end in ends):
+                same += 1
+            return ends[0][:same] + (Block((_UNKNOWN,)),) * (len(ends[0]) - same)
+        return stack
+
+    def at(self, offset: int) -> tuple[Names, list[Names]]:
+        """The names of the namespaces and types around an offset, and the namespaces that `using`
+        directives inside those `namespace` blocks import."""
+        stack = self._stacks[bisect.bisect_right(self._offsets, offset) - 1]
+        return _path(stack), [using for block in stack for using in block.usings]
+
+
+def _split(name: str) -> Names:
+    return tuple(part.strip().lstrip("@") for part in name.split("."))
+
+
+def _path(stack: tuple[Block, ...]) -> Names:
+    return tuple(name for block in stack for name in block.names)
 
 
 def has_marker(raw_lines: list[str], line: int, name: str, end_line: int | None = None) -> bool:
