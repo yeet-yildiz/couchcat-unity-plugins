@@ -579,9 +579,9 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
             text = cs.read_text(encoding="utf-8-sig")
             if pkg.name == "com.couchcat.net":
                 advice = "Raise the event through SafeEvents, or explain with `// unguarded: <reason>`."
-            else:  # SafeEvents is internal to net; SafeEvent<T> for everyone is planned in #11
-                advice = ("Guard each handler call yourself, or explain with `// unguarded: <reason>` "
-                          "(a shared SafeEvent<T> is planned in #11).")
+            else:  # SafeEvents is internal to net
+                advice = ("Raise the event through SafeEvent<T> from com.couchcat.core, "
+                          "or explain with `// unguarded: <reason>`.")
             for line, _ in scan(text, UNGUARDED_INVOKE, "unguarded"):
                 ctx.add("unguarded-invoke", cs,
                         "`?.Invoke(` lets one throwing subscriber stop the others. " + advice, line)

@@ -133,6 +133,35 @@ namespace CouchCat.Core.Tests
         }
 
         [Test]
+        public void EveryArity_CallsTheSubscribersThereWereWhenItStarted()
+        {
+            string got = "";
+
+            var one = new SafeEvent<int>();
+            Action<int> oldOne = a => got += "old1;", newOne = a => got += "new1;";
+            one.Add(a => { one.Remove(oldOne); one.Remove(newOne); one.Add(newOne); });
+            one.Add(oldOne);
+            one.Invoke(0);
+            one.Invoke(0);
+
+            var two = new SafeEvent<int, int>();
+            Action<int, int> oldTwo = (a, b) => got += "old2;", newTwo = (a, b) => got += "new2;";
+            two.Add((a, b) => { two.Remove(oldTwo); two.Remove(newTwo); two.Add(newTwo); });
+            two.Add(oldTwo);
+            two.Invoke(0, 0);
+            two.Invoke(0, 0);
+
+            var three = new SafeEvent<int, int, int>();
+            Action<int, int, int> oldThree = (a, b, c) => got += "old3;", newThree = (a, b, c) => got += "new3;";
+            three.Add((a, b, c) => { three.Remove(oldThree); three.Remove(newThree); three.Add(newThree); });
+            three.Add(oldThree);
+            three.Invoke(0, 0, 0);
+            three.Invoke(0, 0, 0);
+
+            Assert.AreEqual("old1;new1;old2;new2;old3;new3;", got);
+        }
+
+        [Test]
         public void AnInvokeInsideAnInvoke_RunsToTheEnd()
         {
             bool nested = false;

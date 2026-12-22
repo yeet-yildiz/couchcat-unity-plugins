@@ -17,8 +17,8 @@ namespace CouchCat.Core
     /// takes away the last one, and null is ignored. <c>Invoke</c> calls the subscribers there were
     /// when it started, in order. One that is added meanwhile is first called by the next Invoke, and
     /// one that is removed meanwhile is still called by this one.</para>
-    /// <para><c>Invoke</c> allocates nothing. Subscribing does: it copies the list of subscribers.
-    /// Main thread only.</para>
+    /// <para><c>Invoke</c> allocates nothing. Subscribing and unsubscribing do: they copy the list of
+    /// subscribers. Main thread only.</para>
     /// </remarks>
     public sealed class SafeEvent
     {

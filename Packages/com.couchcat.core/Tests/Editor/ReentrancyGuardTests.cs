@@ -30,7 +30,7 @@ namespace CouchCat.Core.Tests
             Assert.IsTrue(Run(() =>
             {
                 Assert.IsFalse(Run());
-                Assert.IsFalse(Run(), "the refused call must not have let go of the guard");
+                Assert.IsFalse(Run(), "still refused");
                 Assert.IsTrue(guard.IsEntered);
             }));
             Assert.AreEqual(1, runs);
@@ -44,6 +44,17 @@ namespace CouchCat.Core.Tests
             Assert.Throws<InvalidOperationException>(() => Run(() => throw new InvalidOperationException()));
             Assert.IsFalse(guard.IsEntered);
             Assert.IsTrue(Run());
+        }
+
+        [Test]
+        public void TheScopeOfARefusedEntry_DoesNothing()
+        {
+            Assert.IsTrue(guard.TryEnter(out var outer));
+            Assert.IsFalse(guard.TryEnter(out var refused));
+            refused.Dispose();
+            Assert.IsTrue(guard.IsEntered);
+            outer.Dispose();
+            Assert.IsFalse(guard.IsEntered);
         }
 
         [Test]

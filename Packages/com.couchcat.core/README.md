@@ -33,11 +33,14 @@ It subscribes and unsubscribes like a C# event. `Invoke` calls the subscribers t
 ## Content keys
 
 ```csharp
-[SerializeField] private string id;             // "item.crowbar": what an asset stores
-private ContentKey key;                         // computed once, never serialized
+[SerializeField] private string id;   // "item.crowbar": what an asset stores
+private ContentKey key;               // never serialized
 
-private void OnEnable() => key = ContentKey.FromId(id);
+public ContentKey Key => key.IsValid ? key : key = ContentKey.FromId(id);   // computed once
+private void OnValidate() => key = default;                                 // the id was edited
 ```
+
+- `FromId` throws on an empty id, which every new asset has. So compute the key when it is first used, not in `OnEnable`.
 
 - Ids are compared exactly, so `Item.crowbar` is a different key. Renaming an id after release breaks saves that use it.
 - Send and save `ContentKey.Value`. The hash never changes: tests pin it to known values.
@@ -45,8 +48,8 @@ private void OnEnable() => key = ContentKey.FromId(id);
 
 ## Rules
 
-- **Main thread only.** Nothing here is a lock.
-- **No allocations** in `Invoke`, `TryEnter`, key lookups, or `FromId` for ids up to 256 bytes. Subscribing allocates.
+- **Main thread only:** `SafeEvent` and `ReentrancyGuard`. Neither is a lock. Content keys and hashing work on any thread.
+- **No allocations** in `Invoke`, `TryEnter`, comparing keys, or `FromId` for ids up to 256 UTF-8 bytes. Subscribing and unsubscribing allocate.
 
 ## Install
 

@@ -1,6 +1,6 @@
 {
     "name": "CouchCat.Core.PlayModeTests",
-    "rootNamespace": "CouchCat.Core.PlayModeTests",
+    "rootNamespace": "CouchCat.Core.Tests",
     "references": [
         "CouchCat.Core",
         "UnityEngine.TestRunner"

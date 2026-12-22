@@ -1,6 +1,6 @@
 {
     "name": "CouchCat.SplitScreen.PlayModeTests",
-    "rootNamespace": "CouchCat.SplitScreen.PlayModeTests",
+    "rootNamespace": "CouchCat.SplitScreen.Tests",
     "references": [
         "CouchCat.SplitScreen",
         "CouchCat.Net",

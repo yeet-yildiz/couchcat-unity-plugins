@@ -73,8 +73,11 @@ namespace CouchCat.Core.Tests
             Assert.IsTrue(a.Equals((object)b));
             Assert.IsFalse(a == c);
             Assert.IsTrue(a != c);
+            Assert.IsFalse(a.Equals(c));
+            Assert.IsFalse(a.Equals((object)c));
             Assert.IsFalse(a.Equals((object)a.Value));
             Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
+            Assert.AreNotEqual(a.GetHashCode(), c.GetHashCode(), "equal hash codes would make every lookup slow");
         }
 
         [Test]
@@ -106,12 +109,14 @@ namespace CouchCat.Core.Tests
         public void HashingAndLookups_DoNotAllocate()
         {
             var key = ContentKey.FromId("item.key");
+            string longId = new string('a', 256); // the README promises no allocation up to here
             IContentResolver<int> prices = new Prices(key, 5);
             bool found = false, foundNone = true;
             TestDelegate code = () =>
             {
                 found = prices.TryResolve(ContentKey.FromId("item.key"), out _);
                 foundNone = prices.TryResolve(ContentKey.None, out _);
+                _ = ContentKey.FromId(longId);
                 _ = key.Equals(ContentKey.None);
             };
             code(); // warm up: first calls can JIT or initialise statics
