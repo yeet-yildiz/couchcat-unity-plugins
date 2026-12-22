@@ -65,10 +65,13 @@ def main(argv=None):
     testables = [args.only] if args.only else names
     project = (root / args.project_dir).resolve()
     if project == root:
-        print("error: --project-dir must be a folder inside this repo, not the repo root")
+        print("error: the project dir must be a folder inside this repo, not the repo root")
         return 2
     if root not in project.parents:
         print(f"error: {project} is outside this repo; refusing to overwrite its manifest")
+        return 2
+    if root / "Packages" in (project, *project.parents):
+        print("error: the project dir can't be Packages/ or a folder inside it; that's where the packages live")
         return 2
     packages_dir = project / "Packages"
     packages_dir.mkdir(parents=True, exist_ok=True)
