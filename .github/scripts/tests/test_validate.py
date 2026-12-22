@@ -426,6 +426,12 @@ class AllowedGuidsConfig(RepoTest):
         self.assertEqual([], problems)
         self.assertIn("0acc523941302664db1f4e527237feb3", config["allowedGuids"])
 
+    def test_an_input_system_reference_by_guid_passes_r4(self):
+        config, _ = vp.load_config(SCRIPTS.parent / "couchcat-checks.json")
+        edit_json(self.root, BETA + "/Runtime/CouchCat.Beta.asmdef",
+                  lambda d: d["references"].append("GUID:75469ad4d38634e559750d17036d5f7c"))
+        self.assertNotIn("R4-third-party", ids(self.findings(config)))
+
     def test_a_list_is_rejected(self):
         config = all_fail_config()
         config["allowedGuids"] = ["abc"]
