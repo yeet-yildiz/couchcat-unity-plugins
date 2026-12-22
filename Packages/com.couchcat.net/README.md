@@ -78,6 +78,6 @@ Requires **CouchCat Core**. Unity can't pull git dependencies automatically, so 
 "com.couchcat.net": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.net#<tag>"
 ```
 
-If your code is in its own assembly and has an `INetSerializable` type, that assembly's asmdef must reference `CouchCat.Core` as well as `CouchCat.Net`.
+Reference `CouchCat.Core` as well as `CouchCat.Net` in every asmdef whose code has an `INetSerializable` type or uses `INetWriter`, `INetReader` or `NetReadException`. Otherwise it doesn't compile (CS0012).
 
 There is no release yet. Until the first one, use `#main`.

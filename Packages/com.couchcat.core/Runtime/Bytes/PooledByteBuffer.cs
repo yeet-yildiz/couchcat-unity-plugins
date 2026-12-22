@@ -16,6 +16,9 @@ namespace CouchCat.Core
     /// <see cref="ReadBytes"/>.</para>
     /// <para>The memory comes from <see cref="ArrayPool{T}.Shared"/>. <see cref="Dispose"/> gives it
     /// back. Not thread-safe.</para>
+    /// <para>It holds at most 2,147,483,591 bytes, the longest array .NET allows. A write that doesn't fit
+    /// throws <see cref="InvalidOperationException"/>. A write that throws, for this or any other reason,
+    /// writes nothing.</para>
     /// <para>Numbers are little-endian. Strings (UTF-8) and byte arrays start with their length in bytes
     /// as an int, and a null string is the length -1. Saves and other machines depend on this format, so
     /// it must not change.</para>
@@ -108,12 +111,14 @@ namespace CouchCat.Core
                 // writing, so a rejected string writes nothing at all.
                 throw CreateWriteError("WriteString got a string that isn't valid UTF-16 (a lone surrogate, often from cutting a string in the middle of an emoji).");
             }
+            Ensure(4L + byteCount);
             WriteInt(byteCount);
             StrictUtf8.Encoding.GetBytes(value, Reserve(byteCount));
         }
 
         public void WriteBytes(ArraySegment<byte> value)
         {
+            Ensure(4L + value.Count);
             WriteInt(value.Count);
             value.AsSpan().CopyTo(Reserve(value.Count));
         }
@@ -123,6 +128,7 @@ namespace CouchCat.Core
         public void WriteVector2(Vector2 value)
         {
             if (!AllFinite(value.x, value.y, 0f, 0f)) throw NotFinite(nameof(WriteVector2), value);
+            Ensure(8);
             WriteFloat(value.x);
             WriteFloat(value.y);
         }
@@ -130,6 +136,7 @@ namespace CouchCat.Core
         public void WriteVector3(Vector3 value)
         {
             if (!AllFinite(value.x, value.y, value.z, 0f)) throw NotFinite(nameof(WriteVector3), value);
+            Ensure(12);
             WriteFloat(value.x);
             WriteFloat(value.y);
             WriteFloat(value.z);
@@ -138,6 +145,7 @@ namespace CouchCat.Core
         public void WriteVector4(Vector4 value)
         {
             if (!AllFinite(value.x, value.y, value.z, value.w)) throw NotFinite(nameof(WriteVector4), value);
+            Ensure(16);
             WriteFloat(value.x);
             WriteFloat(value.y);
             WriteFloat(value.z);
@@ -146,12 +154,14 @@ namespace CouchCat.Core
 
         public void WriteVector2Int(Vector2Int value)
         {
+            Ensure(8);
             WriteInt(value.x);
             WriteInt(value.y);
         }
 
         public void WriteVector3Int(Vector3Int value)
         {
+            Ensure(12);
             WriteInt(value.x);
             WriteInt(value.y);
             WriteInt(value.z);
@@ -160,6 +170,7 @@ namespace CouchCat.Core
         public void WriteQuaternion(Quaternion value)
         {
             if (!AllFinite(value.x, value.y, value.z, value.w)) throw NotFinite(nameof(WriteQuaternion), value);
+            Ensure(16);
             WriteFloat(value.x);
             WriteFloat(value.y);
             WriteFloat(value.z);
@@ -184,15 +195,21 @@ namespace CouchCat.Core
 
         private Span<byte> Reserve(int count)
         {
-            if (count > buffer.Length - length) Grow(count);
+            Ensure(count);
             var span = new Span<byte>(buffer, length, count);
             length += count;
             return span;
         }
 
-        private void Grow(int count)
+        // Called first by writes of more than one part, so one that doesn't fit writes nothing at all.
+        private void Ensure(long count)
         {
-            long needed = (long)length + count;
+            if (count > buffer.Length - length) Grow(count);
+        }
+
+        private void Grow(long count)
+        {
+            long needed = length + count;
             if (needed > MaxCapacity) throw new InvalidOperationException($"A buffer can't hold {needed} bytes; the limit is {MaxCapacity}.");
             long capacity = Math.Max(Math.Max(needed, InitialCapacity), Math.Min(buffer.Length * 2L, MaxCapacity));
             var old = buffer;
@@ -250,9 +267,9 @@ namespace CouchCat.Core
             {
                 value = StrictUtf8.Encoding.GetString(bytes);
             }
-            catch (DecoderFallbackException e)
+            catch (DecoderFallbackException)
             {
-                throw CreateReadError($"ReadString got invalid UTF-8. {e.Message}");
+                throw CreateReadError("ReadString got invalid UTF-8.");
             }
             if (value.Length > maxLength)
                 throw CreateReadError($"ReadString got {value.Length} characters; the limit is {maxLength}.");

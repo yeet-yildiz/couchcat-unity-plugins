@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -178,6 +179,15 @@ namespace CouchCat.Core.Tests
         }
 
         [Test]
+        public void Doubles_BeyondTheRangeOfAFloat_RoundTrip()
+        {
+            buffer.WriteDouble(double.MaxValue);
+            buffer.WriteDouble(double.MinValue);
+            Assert.AreEqual(double.MaxValue, buffer.ReadDouble());
+            Assert.AreEqual(double.MinValue, buffer.ReadDouble());
+        }
+
+        [Test]
         public void ReadBool_AcceptsOnlyZeroAndOne()
         {
             buffer.WriteByte(2);
@@ -194,6 +204,17 @@ namespace CouchCat.Core.Tests
             Assert.AreEqual(value, buffer.ReadString(length));
             buffer.Load(data);
             Assert.Throws<ByteReadException>(() => buffer.ReadString(length - 1));
+        }
+
+        [Test]
+        public void ReadString_AllowsAnyLimit()
+        {
+            foreach (int limit in new[] { 1_000_000_000, int.MaxValue }) // three times either overflows an int
+            {
+                buffer.Reset();
+                buffer.WriteString("a");
+                Assert.AreEqual("a", buffer.ReadString(limit));
+            }
         }
 
         [Test]
@@ -287,6 +308,53 @@ namespace CouchCat.Core.Tests
             Assert.AreEqual(5000 * 4 + 4 + 100_000, buffer.Written.Count);
             for (int i = 1; i <= 5000; i++) Assert.AreEqual(-i, buffer.ReadInt());
             Assert.IsTrue(buffer.ReadBytes(100_000).All(b => b == 7));
+        }
+
+        [Test]
+        public void ItGrows_AfterAPartialRead_AndWrittenStillHasEverything()
+        {
+            buffer.WriteInt(-1);
+            buffer.WriteInt(-2);
+            Assert.AreEqual(-1, buffer.ReadInt());
+            Assert.AreEqual(8, buffer.Written.Count);
+            buffer.WriteBytes(new ArraySegment<byte>(new byte[1000]));
+            Assert.AreEqual(8 + 4 + 1000, buffer.Written.Count);
+            Assert.AreEqual(-1, BitConverter.ToInt32(buffer.Written.Array, 0));
+            Assert.AreEqual(-2, buffer.ReadInt());
+        }
+
+        [Test]
+        public void ItGrows_InFewSteps_AlsoBeyondWhatThePoolKeeps()
+        {
+            var chunk = new ArraySegment<byte>(new byte[1024]);
+            int steps = 0;
+            for (int i = 0; i < 4096; i++)
+            {
+                var before = buffer.Written.Array;
+                buffer.WriteBytes(chunk);
+                if (buffer.Written.Array != before) steps++;
+            }
+            Assert.Less(steps, 30);
+        }
+
+        [Test]
+        public void ItsMemory_GoesBackToThePool_WhenItGrowsAndWhenItIsDisposed()
+        {
+            buffer.WriteInt(1);
+            var small = buffer.Written.Array;
+            buffer.WriteBytes(new ArraySegment<byte>(new byte[small.Length]));
+            var large = buffer.Written.Array;
+            Assert.AreNotSame(small, large);
+            AssertInPool(small);
+            buffer.Dispose();
+            AssertInPool(large);
+        }
+
+        private static void AssertInPool(byte[] expected)
+        {
+            var rented = ArrayPool<byte>.Shared.Rent(expected.Length); // the pool hands out the last one returned
+            ArrayPool<byte>.Shared.Return(rented);
+            Assert.AreSame(expected, rented);
         }
 
         [Test]
