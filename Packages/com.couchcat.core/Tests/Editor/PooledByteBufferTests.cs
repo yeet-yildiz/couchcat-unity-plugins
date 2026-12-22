@@ -300,9 +300,21 @@ namespace CouchCat.Core.Tests
             Refuses(() => own.ReadBytes(0), 1, 0, 0, 0, 7);
         }
 
+        /// <summary>Pooled memory isn't cleared, so what an earlier test left there could hide a lost byte.</summary>
+        private static void FillThePoolWithJunk()
+        {
+            for (int size = 256; size <= 1 << 18; size *= 2)
+            {
+                var junk = ArrayPool<byte>.Shared.Rent(size);
+                junk.AsSpan().Fill(0x55);
+                ArrayPool<byte>.Shared.Return(junk);
+            }
+        }
+
         [Test]
         public void ItGrows_AndKeepsWhatWasWritten()
         {
+            FillThePoolWithJunk();
             for (int i = 1; i <= 5000; i++) buffer.WriteInt(-i); // every int ends in 0xFF, so a lost byte shows
             buffer.WriteBytes(new ArraySegment<byte>(Enumerable.Repeat((byte)7, 100_000).ToArray()));
             Assert.AreEqual(5000 * 4 + 4 + 100_000, buffer.Written.Count);
@@ -313,6 +325,7 @@ namespace CouchCat.Core.Tests
         [Test]
         public void ItGrows_AfterAPartialRead_AndWrittenStillHasEverything()
         {
+            FillThePoolWithJunk();
             buffer.WriteInt(-1);
             buffer.WriteInt(-2);
             Assert.AreEqual(-1, buffer.ReadInt());

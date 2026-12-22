@@ -458,7 +458,8 @@ namespace CouchCat.Net.Tests
             var second = ArrayPool<byte>.Shared.Rent(Spy.Written.Length);
             ArrayPool<byte>.Shared.Return(second);
             ArrayPool<byte>.Shared.Return(first);
-            CollectionAssert.AreEquivalent(new[] { Spy.Read, Spy.Written }, new[] { first, second });
+            Assert.AreSame(Spy.Read, first);
+            Assert.AreSame(Spy.Written, second);
         }
     }
 }
