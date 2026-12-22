@@ -119,7 +119,7 @@ namespace CouchCat.Core.Tests
 
             public void Start()
             {
-                if (active) throw new InvalidOperationException("already running");
+                if (active) return;
                 active = true;
                 Teardown = new Teardown(++generation);
             }
@@ -152,6 +152,25 @@ namespace CouchCat.Core.Tests
 
             session.Teardown.Add(RunOn.Always, () => ran += ",later"); // no new session yet
             Assert.AreEqual("late,b,a,stopped,later", ran);
+        }
+
+        [Test]
+        public void AStep_CannotStartANewSession()
+        {
+            var session = new Session();
+            session.Start();
+            var first = session.Teardown;
+            first.Add(RunOn.Always, () =>
+            {
+                session.Start();
+                session.Teardown.Add(RunOn.Always, () => ran += "late");
+            });
+            session.Stop(TeardownReason.Ended);
+            Assert.AreSame(first, session.Teardown);
+            Assert.AreEqual("late", ran);
+
+            session.Start();
+            Assert.AreEqual((2, false), (session.Teardown.Generation, session.Teardown.HasStarted));
         }
 
         [Test]

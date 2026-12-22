@@ -45,8 +45,9 @@ namespace CouchCat.Core
         public Teardown(int generation) => Generation = generation;
 
         /// <summary>
-        /// The number of the session this belongs to. Work that outlives a session, such as a finished
-        /// download, compares it with the current session's to see that its own is gone.
+        /// The number of the session this belongs to. Work that can outlive its session, such as a
+        /// download, remembers the number. Its session is over once the session's current teardown has
+        /// another number, or <see cref="HasStarted"/> is true.
         /// </summary>
         public int Generation { get; }
 

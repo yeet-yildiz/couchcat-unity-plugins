@@ -76,6 +76,7 @@ Vector3 at = buffer.ReadVector3();
 
 ```csharp
 // when the session starts
+if (active) return;                                // also while it is ending
 active = true;
 teardown = new Teardown(++generation);
 
