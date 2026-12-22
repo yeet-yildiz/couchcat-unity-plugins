@@ -41,7 +41,6 @@ private void OnValidate() => key = default;                                 // t
 ```
 
 - `FromId` throws on an empty id, which every new asset has. So compute the key when it is first used, not in `OnEnable`.
-
 - Ids are compared exactly, so `Item.crowbar` is a different key. Renaming an id after release breaks saves that use it.
 - Send and save `ContentKey.Value`. The hash never changes: tests pin it to known values.
 - Whoever builds a catalog must report two ids that get the same key.

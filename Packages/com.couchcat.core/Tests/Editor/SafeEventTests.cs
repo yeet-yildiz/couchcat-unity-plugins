@@ -110,6 +110,9 @@ namespace CouchCat.Core.Tests
                 (false, ab, "ab"),
                 (false, ab, ""),
                 (false, ab, ""),
+                (true, ab, "ab"),
+                (true, C, "abc"),
+                (false, ab, "c"),
             };
             for (int i = 0; i < steps.Length; i++)
             {

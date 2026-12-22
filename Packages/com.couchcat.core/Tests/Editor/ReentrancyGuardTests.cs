@@ -7,11 +7,15 @@ namespace CouchCat.Core.Tests
 {
     public class ReentrancyGuardTests
     {
-        private readonly ReentrancyGuard guard = new ReentrancyGuard();
+        private ReentrancyGuard guard;
         private int runs;
 
         [SetUp]
-        public void SetUp() => runs = 0;
+        public void SetUp()
+        {
+            guard = new ReentrancyGuard();
+            runs = 0;
+        }
 
         private bool Run(Action inside = null)
         {
