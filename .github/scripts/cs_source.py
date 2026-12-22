@@ -242,8 +242,8 @@ class Scopes:
         self._offsets = [0]
         self._stacks = [stack]
         pending: Block | None = None  # a namespace or type header whose `{` or `;` has not come yet
-        branches = []                 # per open #if: the state before it, the state after each branch, seen #else
-        is_lost = False               # an #if left different blocks open: which `}` closes what is anyone's guess
+        branches = []                 # per open #if: the state before it (None after #else), and after each branch
+        is_lost = False               # the open blocks depend on an #if: which `}` closes what is anyone's guess
 
         for m in _SCOPE_TOKEN.finditer(stripped):
             path = tuple(name for block in stack for name in block.names)
