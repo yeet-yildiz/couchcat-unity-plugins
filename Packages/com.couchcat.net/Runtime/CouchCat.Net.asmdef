@@ -1,7 +1,9 @@
 {
     "name": "CouchCat.Net",
     "rootNamespace": "CouchCat.Net",
-    "references": [],
+    "references": [
+        "CouchCat.Core"
+    ],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

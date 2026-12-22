@@ -176,6 +176,8 @@ A "Connecting…" UI closes on `Started` or `Stopped` and can't hang. Connection
 
 Mirror's code generator only covers assemblies that reference Mirror. Our intents and messages live in Mirror-free assemblies, so they serialize themselves.
 
+The reading and writing itself is [core's byte codec](../Packages/com.couchcat.core/README.md#bytes), shared with saves. `INetWriter` and `INetReader` extend `IByteWriter` and `IByteReader` with the ids that only net knows, and `NetReadException` is a `ByteReadException`.
+
 - **One named method per type** (`WriteInt`, …), not overloads, so a write and its read can't silently disagree. Enums go through their underlying type; lists are a count followed by the items.
 - **Untrusted input.** On the authority, `Deserialize` reads client data.
   - Strings and bytes only have bounded reads (`ReadString(max)`, `ReadBytes(max)`).

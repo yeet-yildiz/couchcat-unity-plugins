@@ -20,7 +20,7 @@ Design and rationale: [NETWORK-INTERFACES.md](https://github.com/yeet-yildiz/cou
 | Spawning | `ISpawner`, `SpawnablePrefabs` | `NetworkServer.Spawn/Destroy` |
 | Scenes | `ISceneFlow` | `ServerChangeScene` |
 | Time | `IGameClock` | `NetworkTime.time` |
-| Serialization | `INetSerializable`, `INetWriter`, `INetReader`, `NetReadException` | Weaver readers/writers |
+| Serialization | `INetSerializable`, `INetWriter`, `INetReader`, `NetReadException` (on core's byte codec) | Weaver readers/writers |
 | Transform / animation | `IMotionSync`, `IAnimatorSync` | `NetworkTransform`, `NetworkAnimator` |
 
 ## Local implementation (`CouchCat.Net.Local`)
@@ -71,10 +71,13 @@ void OnDamaged(in Damaged message, IGamePlayer target) { ... }   // target: null
 
 ## Install
 
-Add to your game's `Packages/manifest.json`, with `<tag>` replaced by a release tag from [Releases](https://github.com/yeet-yildiz/couchcat-unity-plugins/releases):
+Requires **CouchCat Core**. Unity can't pull git dependencies automatically, so add both lines to your game's `Packages/manifest.json`, with `<tag>` replaced by a release tag from [Releases](https://github.com/yeet-yildiz/couchcat-unity-plugins/releases):
 
 ```json
+"com.couchcat.core": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.core#<tag>",
 "com.couchcat.net": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.net#<tag>"
 ```
+
+If your code is in its own assembly and has an `INetSerializable` type, that assembly's asmdef must reference `CouchCat.Core` as well as `CouchCat.Net`.
 
 There is no release yet. Until the first one, use `#main`.

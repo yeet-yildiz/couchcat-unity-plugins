@@ -2,7 +2,7 @@
 
 Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding networking, players, split screen, input and interaction from scratch.
 
-Status: `com.couchcat.core` has events and content keys, with the byte codec, teardown and logging still to come (issue #11). `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
+Status: `com.couchcat.core` has events, content keys and the byte codec, with teardown, logging and snapshots still to come (issue #11). `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
 
 ---
 
@@ -30,8 +30,8 @@ Status: `com.couchcat.core` has events and content keys, with the byte codec, te
 ```
 couchcat-unity-plugins/
   Packages/
-    com.couchcat.core/          events, content keys; every package may depend on it
-    com.couchcat.net/           network-agnostic interfaces + local implementation
+    com.couchcat.core/          events, content keys, byte codec; every package may depend on it
+    com.couchcat.net/           network-agnostic interfaces + local implementation; depends on core
     com.couchcat.splitscreen/   depends on net
     (next) com.couchcat.net.mirror
     (later) com.couchcat.input, com.couchcat.interaction
@@ -51,6 +51,7 @@ Each plugin has its own asmdef so dependencies stay explicit. No plugin except `
 `Packages/manifest.json`, pinned to a release tag (no release yet: use `#main` until the first one). Unity can't pull git dependencies automatically, so list every plugin a game needs, including dependencies:
 
 ```json
+"com.couchcat.core": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.core#<tag>",
 "com.couchcat.net": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.net#<tag>",
 "com.couchcat.splitscreen": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.splitscreen#<tag>"
 ```
@@ -73,7 +74,7 @@ In Blackjack Mayhem, Mirror is copied into `Assets/Mirror` rather than installed
 
 ### 0. Core (`com.couchcat.core`)
 
-What the other packages share, so they don't each solve it again: events that survive a throwing subscriber, a re-entrancy guard, and stable content keys. It depends on nothing but Unity. Details: [core README](Packages/com.couchcat.core/README.md).
+What the other packages share, so they don't each solve it again: events that survive a throwing subscriber, a re-entrancy guard, stable content keys, and a byte codec that net's serialization builds on. It depends on nothing but Unity. Details: [core README](Packages/com.couchcat.core/README.md).
 
 ### 1. Networking and players (`com.couchcat.net`)
 

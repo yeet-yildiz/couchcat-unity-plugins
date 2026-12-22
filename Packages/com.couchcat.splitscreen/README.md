@@ -8,9 +8,10 @@ Status: scaffold only. Implementation is tracked in the repo's issues.
 
 ## Install
 
-Requires **CouchCat Net**. Unity can't pull git dependencies automatically, so add both lines to your game's `Packages/manifest.json`, with `<tag>` replaced by a release tag from [Releases](https://github.com/yeet-yildiz/couchcat-unity-plugins/releases):
+Requires **CouchCat Net**, which requires **CouchCat Core**. Unity can't pull git dependencies automatically, so add all three lines to your game's `Packages/manifest.json`, with `<tag>` replaced by a release tag from [Releases](https://github.com/yeet-yildiz/couchcat-unity-plugins/releases):
 
 ```json
+"com.couchcat.core": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.core#<tag>",
 "com.couchcat.net": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.net#<tag>",
 "com.couchcat.splitscreen": "https://github.com/yeet-yildiz/couchcat-unity-plugins.git?path=/Packages/com.couchcat.splitscreen#<tag>"
 ```

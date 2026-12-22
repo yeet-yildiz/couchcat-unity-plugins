@@ -10,3 +10,5 @@ All notable changes to this package. The whole repo is versioned and tagged toge
 
 ### Changed
 - Requires Unity 6000.3 (#10).
+- **Breaking:** requires `com.couchcat.core`. Add it to your game's `Packages/manifest.json`, and reference `CouchCat.Core` in every asmdef whose code has an `INetSerializable` type (#11).
+- `INetWriter` and `INetReader` extend core's `IByteWriter` and `IByteReader`, which now hold everything but the id methods and add `Vector4`. `NetReadException` derives from `ByteReadException` and is no longer sealed (#11).
