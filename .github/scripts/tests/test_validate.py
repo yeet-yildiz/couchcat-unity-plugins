@@ -252,6 +252,162 @@ class DependencyRules(RepoTest):
               "public enum Mirror { Horizontal, Vertical }\nclass Use { Mirror m = Mirror.Horizontal; }\n")
         self.assertClean(self.findings())
 
+    REAL = "class Use { void F() { Steamworks.SteamClient.Init(0); } }"  # Facepunch, unless something of ours comes first
+
+    def _r4(self, *sources, **files):
+        """The files R4 reports when these sources are added to beta's runtime (or `files`, by path in beta)."""
+        self.setUp()
+        files = {**{f"Runtime/File{i}.cs": text for i, text in enumerate(sources)}, **files}
+        for rel, text in files.items():
+            write(self.root, f"{BETA}/{rel}", text + "\n")
+        found = self.findings()
+        self.assertLessEqual(ids(found), {"R4-third-party"}, [vp.format_finding(f) for f in found])
+        return [(f.path[len(BETA) + 1:], f.line) for f in found]
+
+    # The expectations below were checked with Unity 6000.3's C# compiler and a DLL that has a Steamworks namespace.
+
+    def test_r4_reports_what_binds_to_the_real_namespace(self):
+        ui = "namespace CouchCat.Beta.Ui { public enum Steamworks { A } }"
+        net = "namespace CouchCat.Beta.Net { %s }"
+        for name, sources in {
+            "own type in a sibling namespace": (ui, net % self.REAL),
+            "own type nested in another type": ("class Outer { enum Steamworks { A } }", self.REAL),
+            "own type imported at the top of the file": (ui, "using CouchCat.Beta.Ui; " + net % self.REAL),
+            "own type imported by another namespace block": (
+                ui, "namespace CouchCat.Beta.Net { using CouchCat.Beta.Ui; } " + net % self.REAL),
+            "a using imports types, not namespaces": (
+                "namespace CouchCat.Steamworks { }", "namespace Beta { using CouchCat; " + self.REAL + " }"),
+            "own generic type": ("class Steamworks<T> { }", self.REAL),
+            "own type in the generic type of the same name": ("class Use { enum Steamworks { A } }",
+                                                              self.REAL.replace("class Use", "class Use<T>")),
+            "own type only in some builds": ("#if X\nenum Steamworks { A }\n#endif", self.REAL),
+            "own type under a namespace that depends on #if": (
+                "#if X\nnamespace CouchCat.A\n#else\nnamespace CouchCat.B\n#endif\n{ enum Steamworks { A } }", net % self.REAL),
+            "own type under a namespace that only #else opens": (
+                "#if X\n#else\nnamespace A {\n#endif\nenum Steamworks { A }\n#if X\n#else\n}\n#endif", self.REAL),
+            "global:: with an alias": (ui, "using Steamworks = CouchCat.Beta.Ui.Steamworks; "
+                                       + self.REAL.replace("Steamworks", "global::Steamworks")),
+            "a verbatim member name": ("", self.REAL.replace("SteamClient", "@SteamClient")),
+            "in a range": ("", "class Use { object F(int[] a) => a[..Steamworks.SteamClient.Count]; }"),
+            "in the target of an alias, next to a using": (
+                ui, net % "using CouchCat.Beta.Ui; using @L = System.Lazy<Steamworks.SteamClient>;"),
+            "in the target of an alias, next to an alias": (
+                ui, "using Steamworks = CouchCat.Beta.Ui.Steamworks; using L = System.Lazy<Steamworks.SteamClient>;"),
+            "in the target of using static, next to an alias": (
+                ui, net % ("using Steamworks = CouchCat.Beta.Ui.Steamworks; using static System.Lazy<Steamworks.SteamClient>;")),
+            "a region is not a declaration": ("#region enum Steamworks\n#endregion", self.REAL),
+            "global:: with a namespaced type": (
+                "namespace CouchCat.Beta { enum Steamworks { A } }",
+                "namespace CouchCat.Beta { " + self.REAL.replace("Steamworks", "global::Steamworks") + " }"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([("Runtime/File1.cs", 1)], self._r4(*sources))
+
+    def test_r4_ignores_the_text_of_preprocessor_lines(self):
+        for line in ("#region Joins a lobby.", "  # warning Clean this up."):
+            with self.subTest(line):
+                self.assertEqual([("Runtime/File0.cs", 2)], self._r4(line + "\nSteamworks.SteamClient c;"))
+        self.assertEqual([], self._r4("#region Mirror.Something\n#endregion"))
+
+    def test_r4_reports_every_spelling_of_global(self):
+        for alias in ("global::", "global :: ", "global::/*x*/", "global::@"):
+            with self.subTest(alias):
+                use = self.REAL.replace("Steamworks", alias + "Steamworks")
+                self.assertEqual([("Runtime/File0.cs", 2)],
+                                 self._r4("namespace CouchCat.Beta { enum Steamworks { A }\n" + use + " }"))
+                self.assertEqual([("Runtime/File0.cs", 1)], self._r4(f"using {alias}Steamworks;"))
+
+    def test_r4_a_top_level_namespace_adds_to_the_real_one(self):
+        for decoy in ("namespace Steamworks { }", "namespace Steamworks.Decoy { }", "namespace @Steamworks { }",
+                      "#if X\nnamespace Steamworks { }\n#endif",
+                      "#if X\nnamespace Steamworks\n#else\nnamespace Steamworks\n#endif\n{ }",
+                      "#if X\nnamespace A {\n#endif\nnamespace Steamworks { }"):
+            with self.subTest(decoy):
+                line = decoy.count("\n", 0, decoy.index("Steamworks")) + 1
+                found = self._r4(decoy, self.REAL)
+                self.assertIn(("Runtime/File0.cs", line), found)
+                self.assertIn(("Runtime/File1.cs", 1), found)
+
+    def test_r4_accepts_our_own_types_and_namespaces(self):
+        ui = "namespace CouchCat.Beta.Ui { enum Mirror { H } }"
+        use = "class Use { object o = Mirror.H; }"
+        net = "namespace CouchCat.Beta.Net { %s }"
+        for name, sources in {
+            "same namespace": (ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "enclosing namespace": ("namespace CouchCat.Beta { enum Mirror { H } }", net % use),
+            "file-scoped namespaces": ("namespace CouchCat.Beta;\nenum Mirror { H }", "namespace CouchCat.Beta.Net;\n" + use),
+            "enclosing type": ("class Outer { enum Mirror { H } " + use + " }",),
+            "other part of a partial type": ("partial class Use { enum Mirror { H } }", "partial " + use),
+            "global namespace": ("enum Mirror { H }", net % use),
+            "global:: with a type in the global namespace": ("enum Mirror { H }", net % use.replace("Mirror", "global::Mirror")),
+            "namespace that ends in Mirror": ("namespace CouchCat.Mirror { enum H { } }", net % use),
+            "using inside the namespace": (ui, net % ("using CouchCat.Beta.Ui; " + use)),
+            "using at the top of the file": (ui, "using CouchCat.Beta.Ui;\n" + net % use),
+            "after an #if whose branches agree": (
+                "#if X\nclass C : B {\n#else\nclass C {\n#endif\n}\n" + ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "alias at the top of the file": (ui, "using Mirror = CouchCat.Beta.Ui.Mirror;\n" + net % use),
+            "alias inside the namespace": (ui, net % ("using Mirror = CouchCat.Beta.Ui.Mirror; " + use)),
+            "first of two usings": (ui, net % ("using CouchCat.Beta.Ui; using System; " + use)),
+            "more of the name": (ui, net % use.replace("Mirror", "Ui.Mirror")),
+            "more of the name, on two lines": (ui, net % use.replace("Mirror", "Ui.\n  Mirror")),
+            "a member through this": (ui, net % "class Use { Ui.Mirror Mirror; string F() => this.Mirror.ToString(); }"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([], self._r4(*sources))
+
+    def test_r4_an_own_steamworks_shadows_the_real_one_from_inside_a_namespace(self):
+        use = "class Use { object o = Steamworks.A; }"
+        self.assertEqual([], self._r4("namespace CouchCat.Beta.Ui { enum Steamworks { A } }",
+                                      "namespace CouchCat.Beta.Net { using CouchCat.Beta.Ui; " + use + " }"))
+
+    def test_r4_own_types_of_other_assemblies(self):
+        def lines(access, declared, used):
+            return self._r4(**{declared + "/Decl.cs": f"namespace CouchCat.Beta {{ {access} enum Steamworks {{ A }} }}",
+                               used + "/Use.cs": "namespace CouchCat.Beta { " + self.REAL + " }"})
+        self.assertEqual([], lines("public", "Runtime", "Tests/Editor"))
+        self.assertEqual([("Tests/Editor/Use.cs", 1)], lines("internal", "Runtime", "Tests/Editor"))
+        self.assertEqual([("Runtime/Use.cs", 1)], lines("public", "Tests/Editor", "Runtime"))
+        # Inside a type, `public` is not enough: here the type around it is internal.
+        self.assertEqual([("Tests/Editor/Use.cs", 1)], self._r4(**{
+            "Runtime/Decl.cs": "class Use { public enum Steamworks { A } }",
+            "Tests/Editor/Use.cs": self.REAL}))
+
+    def test_r4_an_asmref_puts_a_file_in_the_assembly_it_names(self):
+        def lines(reference):
+            return self._r4(**{"Runtime/Decl.cs": "namespace CouchCat.Beta { enum Steamworks { A } }",
+                               "Tests/Editor/Ref/Ref.asmref": reference if isinstance(reference, str) else json.dumps(reference),
+                               "Tests/Editor/Ref/Use.cs": "namespace CouchCat.Beta { " + self.REAL + " }"})
+        self.assertEqual([], lines({"reference": "CouchCat.Beta"}))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines({"reference": "Somebody.Else"}))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines([]))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines("{ not json"))
+
+    def test_r4_asmrefs_to_different_foreign_assemblies_do_not_share_types(self):
+        self.assertEqual([("Runtime/B/Use.cs", 1)], self._r4(**{
+            "Runtime/A/A.asmref": json.dumps({"reference": "Somebody.Else"}),
+            "Runtime/A/Decl.cs": "enum Steamworks { A }\nclass Use { object o = Steamworks.A; }",
+            "Runtime/B/B.asmref": json.dumps({"reference": "Another.One"}),
+            "Runtime/B/Use.cs": self.REAL}))
+
+    def test_r4_reports_the_target_of_an_alias(self):
+        for using in ("using M = Mirror;", "using @M = Mirror;", "using @M = Mirror.NetworkBehaviour;", "using Mirror = Mirror.NetworkBehaviour;"):
+            with self.subTest(using):
+                self.assertEqual([("Runtime/File0.cs", 2)], self._r4("using System;\n" + using))
+
+    def test_r4_says_how_to_name_an_own_type_it_cannot_see(self):
+        write(self.root, BETA + "/Runtime/Base.cs", "class Base { protected enum Mirror { H } }\n")
+        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object o = Mirror.H; object p = Base.Mirror.H; }\n")
+        found = self.findings()
+        self.assertOnly("R4-third-party", found)
+        self.assertIn("If you mean your own Mirror, write more of its name", found[0].msg)
+        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object p = Base.Mirror.H; object q = Steamworks.X; }\n")
+        found = self.findings()
+        self.assertOnly("R4-third-party", found)
+        self.assertNotIn("If you mean your own", found[0].msg)  # there is no Steamworks of ours
+        write(self.root, BETA + "/Runtime/Decoy.cs", "namespace Steamworks { }\n")
+        for finding in self.findings():
+            self.assertNotIn("If you mean your own", finding.msg)  # nor is this one: it is part of the real one
+
     def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")
         write(self.root, "Packages/com.couchcat.beta/Runtime/Sneaky.cs", "using Mirror;\nclass Sneaky {}\n")

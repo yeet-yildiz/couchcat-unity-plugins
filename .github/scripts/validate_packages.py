@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import doc_links
-from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, line_of, scan, strip
+from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, Scopes, blank_directives, line_of, scan, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"
@@ -277,10 +277,33 @@ class Index:
             return self.by_guid.get(ref[5:].lower())
         return self.asmdefs.get(ref)
 
+    def assembly_of(self, cs: Path, pkg_dir: Path) -> Asmdef | None:
+        """The assembly a C# file is compiled into, or None if it is not one of this repo's."""
+        path = assembly_file(cs, pkg_dir)
+        if path is not None and path.suffix == ".asmref":
+            try:
+                return self.resolve(str(json.loads(path.read_text(encoding="utf-8-sig")).get("reference")))
+            except (OSError, ValueError, AttributeError):
+                return None
+        return next((asm for asm in self.asmdefs.values() if asm.path == path), None)
+
     def refs(self, asm: Asmdef):
         """Yields (reference text, resolved asmdef or None) for an asmdef's references."""
         for ref in asm.data.get("references", []):
             yield ref, self.resolve(ref)
+
+
+def assembly_file(cs: Path, pkg_dir: Path) -> Path | None:
+    """The .asmdef or .asmref that decides which assembly a C# file is compiled into: the nearest one above it."""
+    folder = cs.parent
+    while True:
+        for pattern in ("*.asmdef", "*.asmref"):
+            found = sorted(folder.glob(pattern))
+            if found:
+                return found[0]
+        if folder == pkg_dir:
+            return None
+        folder = folder.parent
 
 
 def is_provider(pkg: Package) -> bool:
@@ -376,23 +399,23 @@ def check_r3(ctx: Context, index: Index) -> None:
         for cs in sorted(pkg.dir.rglob("*.cs")):
             if unity_ignores(cs, pkg.dir):
                 continue
-            folder = cs.parent
-            while True:
-                if any(folder.glob("*.asmdef")) or any(folder.glob("*.asmref")):
-                    break
-                if folder == pkg.dir:
-                    ctx.add("R3-asmdef-deps", cs, "C# file is not under any .asmdef or .asmref in this package")
-                    break
-                folder = folder.parent
+            if assembly_file(cs, pkg.dir) is None:
+                ctx.add("R3-asmdef-deps", cs, "C# file is not under any .asmdef or .asmref in this package")
 
 
-# Third-party namespaces R4 keeps out of every package but the provider that owns them. The patterns
-# cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
+# Third-party namespaces R4 keeps out of every package but the provider that owns them.
+THIRD_PARTY = ("Mirror", "Steamworks")
+
+# These cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
 THIRD_PARTY_USING = re.compile(
-    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?(Mirror|Steamworks)\b", re.M)
-THIRD_PARTY_QUALIFIED = re.compile(r"(?<![\w.])(?:global::)?(Mirror|Steamworks)\s*\.\s*\w")
-# A package's own `enum Mirror {...}` makes `Mirror.Horizontal` ours, so the qualified check skips that name there.
-OWN_TYPE = re.compile(r"\b(?:enum|class|struct|interface|record|namespace)\s+(Mirror|Steamworks)\b")
+    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:@?\w+\s*=\s*)?(?:global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\b"
+    r"(?!\s*=)",  # `using Mirror = X;` only names an alias
+    re.M)
+THIRD_PARTY_QUALIFIED = re.compile(
+    r"(?<!\w)(?P<global>global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\s*\.\s*@?\w")
+
+# From the start of a statement: `using A = ` or `using static `.
+USING_TARGET = re.compile(r"\s*(?:global\s+)?using\s+(?:static\b|@?\w+\s*=)")
 
 
 def check_r4(ctx: Context, index: Index) -> None:
@@ -413,22 +436,106 @@ def check_r4(ctx: Context, index: Index) -> None:
                         f"references assembly '{ref}', which is not in this repo, so it could be Mirror or Facepunch. "
                         "Reference it by name, or add its GUID to \"allowedGuids\" in .github/couchcat-checks.json "
                         "(see AGENTS.md).")
+    files = []
     for pkg in index.packages.values():
-        sources = [(cs, strip(cs.read_text(encoding="utf-8-sig")))
-                   for cs in sorted(pkg.dir.rglob("*.cs")) if not unity_ignores(cs, pkg.dir)]
-        own_types = {m.group(1) for _, text in sources for m in OWN_TYPE.finditer(text)}
-        for cs, text in sources:
-            reported = set()
-            for pattern in (THIRD_PARTY_USING, THIRD_PARTY_QUALIFIED):
-                for m in pattern.finditer(text):
-                    allowed = pkg.name == MIRROR_PACKAGE if m.group(1) == "Mirror" else pkg.name.endswith(".steam")
-                    line = line_of(text, m.start(1))
-                    if allowed or line in reported:
-                        continue
-                    if pattern is THIRD_PARTY_QUALIFIED and m.group(1) in own_types:
-                        continue
-                    reported.add(line)
-                    ctx.add("R4-third-party", cs, f"uses {m.group(1)} outside the package allowed to use it", line)
+        for cs in sorted(pkg.dir.rglob("*.cs")):
+            if not unity_ignores(cs, pkg.dir):
+                text = strip(cs.read_text(encoding="utf-8-sig"))
+                files.append(SourceFile(cs, pkg, index.assembly_of(cs, pkg.dir), blank_directives(text), Scopes(text)))
+    own = OwnNames(index, files)
+    for file in files:
+        hits = [(m["name"], m.start("name"), "") for m in THIRD_PARTY_USING.finditer(file.text)]
+        # `namespace Steamworks {}` adds to the real namespace: code in it sees Facepunch without naming it.
+        hits += [(d.name, d.offset, "") for d in file.scopes.declarations
+                 if d.name in THIRD_PARTY and not d.is_type and d.may_be_global]
+        hits += [(m["name"], m.start("name"), own.hint(m["name"], file)) for m in THIRD_PARTY_QUALIFIED.finditer(file.text)
+                 if not is_member(file.text, m.start()) and not own.binds(m["name"], m.start("name"), bool(m["global"]), file)]
+        reported = set()
+        for name, offset, hint in hits:
+            allowed = file.package.name == MIRROR_PACKAGE if name == "Mirror" else file.package.name.endswith(".steam")
+            line = line_of(file.text, offset)
+            if not allowed and line not in reported:
+                reported.add(line)
+                ctx.add("R4-third-party", file.path, f"uses {name} outside the package allowed to use it{hint}", line)
+
+
+def is_member(text: str, offset: int) -> bool:
+    """True for the `Mirror` of `Ui.Mirror`, also when a line break follows the dot, but not of the range `..Mirror.X`."""
+    before = text[:offset].rstrip()
+    return before.endswith(".") and not before.endswith("..")
+
+
+@dataclass
+class SourceFile:
+    path: Path
+    package: Package
+    assembly: Asmdef | None
+    text: str  # without comments, strings and preprocessor lines
+    scopes: Scopes
+
+
+class OwnNames:
+    """Tells our own types and namespaces named Mirror or Steamworks from the real ones.
+
+    `Mirror.X` is ours only where C# is sure to find our declaration before the real, global namespace.
+    When in doubt it is reported, and `hint` says how to make it certain."""
+
+    def __init__(self, index: Index, files: list[SourceFile]):
+        self.index = index
+        # Keys: (assembly, name, path it is declared in). An assembly sees all of its own declarations, but only
+        # the public types of the ones it references.
+        self.types, self.public_types, self.namespaces = set(), set(), set()
+        for file in files:
+            for d in file.scopes.declarations:
+                if d.name not in THIRD_PARTY or not d.is_certain:
+                    continue
+                key = (self._assembly(file), d.name, d.path)
+                if d.is_type:
+                    self.types.add(key)
+                    if d.is_public and not d.in_type:
+                        self.public_types.add(key)
+                elif d.path:  # a top-level `namespace Mirror` is the real one, with our code added
+                    self.namespaces.add(key)
+        self.packages = {(file.package.name, d.name) for file in files for d in file.scopes.declarations
+                         if d.is_type or d.path}
+
+    @staticmethod
+    def _assembly(file: SourceFile) -> str:
+        if file.assembly:
+            return file.assembly.name
+        # An .asmref to an assembly outside this repo, or no assembly at all. Only the files next to it surely share it.
+        return str(assembly_file(file.path, file.package.dir) or file.package.dir)
+
+    def _is_type(self, name: str, path: tuple[str, ...], file: SourceFile) -> bool:
+        if (self._assembly(file), name, path) in self.types:
+            return True
+        return file.assembly is not None and any(
+            target is not None and (target.name, name, path) in self.public_types
+            for _, target in self.index.refs(file.assembly))
+
+    def binds(self, name: str, offset: int, is_global: bool, file: SourceFile) -> bool:
+        """True if `name.X` at this offset, or `global::name.X`, can only be a declaration of ours."""
+        if is_global:
+            return self._is_type(name, (), file)
+        path, usings, aliases = file.scopes.at(offset)
+        statement = max(file.text.rfind(c, 0, offset) for c in ";{}") + 1
+        if USING_TARGET.match(file.text, statement):  # C# looks up the target without the usings next to it
+            usings, aliases = (), ()
+        elif name == "Mirror":
+            # A real global namespace wins over a `using` at the top of the file. Facepunch's DLL is visible to
+            # every assembly, but Mirror only to one that references it, and that is reported above.
+            usings = usings + file.scopes.file_usings
+        if name in aliases:  # what the alias stands for is checked where it is defined
+            return True
+        return (any(self._is_type(name, path[:i], file) or (self._assembly(file), name, path[:i]) in self.namespaces
+                    for i in range(len(path) + 1))
+                or any(self._is_type(name, using, file) for using in usings))
+
+    def hint(self, name: str, file: SourceFile) -> str:
+        if (file.package.name, name) not in self.packages:
+            return ""
+        return (f". If you mean your own {name}, write more of its name: Ui.{name}.X for a type in a namespace Ui, "
+                f"this.{name}.X for a member (see G4 in AGENTS.md)")
 
 
 # ---------------------------------------------------------------------------
