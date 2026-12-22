@@ -1,14 +1,15 @@
 """C# source helpers for the code-pattern checks: comment/string stripping, markers and patterns.
 
 These are regex checks over text, not a compiler. Known false negatives: `using static
-UnityEngine.Time;`, type aliases other than `= UnityEngine.Random`, and reflection. Known false
-positives: `new Random(` also matches Unity.Mathematics.Random, and a user type named `Time` with
+UnityEngine.Time;`, type aliases other than `= UnityEngine.Random`, reflection, and code in the holes
+of an interpolated string. Known false positives: `new Random(` also matches Unity.Mathematics.Random, and a user type named `Time` with
 a member named `time`. The planned Roslyn analyzer (#24) is the real answer.
 
 `Scopes` finds the enclosing namespaces and types for R4. It only vouches for what it can see, so
-these make R4 report a type that is really ours: one inherited from a base class or imported by
-`using static`, one declared or imported inside #if, a `using` with a relative name, and an
-`internal` type or a namespace of another assembly.
+these make R4 report a name that is really ours: a field or property named `Mirror`; a type that is
+inherited from a base class or imported by `using static`; a `using` with a relative name; an
+`internal` type or a namespace of another assembly; anything declared or imported inside #if; and
+anything after an #if whose branches leave different blocks open, up to the end of the file.
 
 C# 11 raw string literals (triple quotes) are not handled; Unity 6 compiles C# 9.
 """
@@ -179,16 +180,18 @@ def line_of(text: str, offset: int) -> int:
 
 
 _NAME = r"@?\w+(?:\s*\.\s*@?\w+)*"
+_MODIFIERS = r"(?:(?:static|abstract|sealed|readonly|ref|unsafe|partial)\s+)*"
 _SCOPE_TOKEN = re.compile(
     r"^[ \t]*#[ \t]*(?P<directive>\w+)[^\n]*"
-    rf"|\bnamespace\s+(?P<namespace>{_NAME})\s*(?P<opens>[{{;])"
+    rf"|\bnamespace\s+(?P<namespace>{_NAME})"
     rf"|\busing\s+(?:global\s*::\s*)?(?P<using>{_NAME})\s*;"
-    r"|(?P<public>\bpublic\s+(?:(?:new|static|abstract|sealed|readonly|ref|unsafe|partial)\s+)*)?"
+    r"|\busing\s+@?(?P<alias>\w+)\s*="
+    rf"|(?P<public>\b{_MODIFIERS}public\s+{_MODIFIERS})?"
     r"\b(?:record(?:\s+(?:class|struct))?|class|struct|interface|enum)\s+@?(?P<type>\w+)\s*(?P<generic><[^<>{;]*>)?"
     r"|(?P<brace>[{};])",
     re.M,
 )
-_UNKNOWN = "?"  # a scope that depends on which #if branch is compiled; never equal to a real name
+_UNKNOWN = "?"  # stands for all scopes once #if branches have left different blocks open
 
 Names = tuple[str, ...]
 
@@ -198,105 +201,123 @@ class Block(NamedTuple):
     names: Names = ()
     is_type: bool = False
     usings: tuple[Names, ...] = ()
+    aliases: Names = ()
 
 
 class Declaration(NamedTuple):
     """A type, or one segment of a namespace."""
     name: str           # a generic type has its parameter count appended, `Foo`1`: C# never confuses it with `Foo`
-    path: Names          # the namespaces and types around it
+    path: Names         # the namespaces and types around it
     offset: int
     is_type: bool
     is_public: bool     # `public` itself; the types around it may not be
     in_type: bool       # nested in another type
-    is_certain: bool    # False inside #if: some builds don't have it
+    is_certain: bool    # False where #if decides whether, or in what scope, it exists
+
+    @property
+    def may_be_global(self) -> bool:
+        return all(name == _UNKNOWN for name in self.path)
+
+
+class Scope(NamedTuple):
+    path: Names                  # the namespaces and types, outermost first
+    usings: tuple[Names, ...]    # the namespaces imported by the `namespace` blocks around it
+    aliases: Names               # the names defined by `using X = ...;`, in those blocks or at the top of the file
 
 
 class Scopes:
     """The namespaces, types and `using` directives of comment- and string-stripped C#.
 
     `at(offset)` gives the scope of a position. Attributes: `declarations`, and `file_usings`, the
-    namespaces imported at the top of the file. `using static` and aliases are not followed, and a
-    `using` inside #if is left out."""
+    namespaces imported at the top of the file. `using static` is not followed, and a `using` inside
+    #if is left out."""
 
     def __init__(self, stripped: str):
         self.declarations: list[Declaration] = []
-        self.file_usings: list[Names] = []
-        self._offsets = [0]
-        self._stacks: list[tuple[Block, ...]] = [()]
+        file_block = Block()
         stack: tuple[Block, ...] = ()
-        pending: Block | None = None  # a type header whose `{` has not come yet
-        branches = []                 # per open #if: [stack before it, stack after each branch, seen #else]
+        self._offsets = [0]
+        self._stacks = [stack]
+        pending: Block | None = None  # a namespace or type header whose `{` or `;` has not come yet
+        branches = []                 # per open #if: the state before it, the state after each branch, seen #else
+        is_lost = False               # an #if left different blocks open: which `}` closes what is anyone's guess
 
         for m in _SCOPE_TOKEN.finditer(stripped):
-            path = _path(stack)
-            certain = not branches and _UNKNOWN not in path
+            path = tuple(name for block in stack for name in block.names)
+            is_certain = not branches and not is_lost
             in_type = any(block.is_type for block in stack)
-            if m["directive"]:
-                stack = self._directive(m["directive"], stack, branches)
-            elif m["namespace"]:
-                names = _split(m["namespace"])
-                for i, name in enumerate(names):
-                    self.declarations.append(Declaration(name, path + names[:i], m.start("namespace"),
-                                                         False, True, in_type, certain))
-                # A file-scoped `namespace X;` stays open to the end of the file.
-                stack += (Block(names),)
-            elif m["using"]:
-                if certain and not stack:
-                    self.file_usings.append(_split(m["using"]))
-                elif certain:
-                    top = stack[-1]
-                    stack = stack[:-1] + (top._replace(usings=top.usings + (_split(m["using"]),)),)
-            elif m["type"]:
-                if pending is None:  # `where T : class` after the name must not rename the type
-                    name = m["type"] + (f"`{m['generic'].count(',') + 1}" if m["generic"] else "")
-                    self.declarations.append(Declaration(name, path, m.start("type"),
-                                                         True, bool(m["public"]), in_type, certain))
-                    pending = Block((name,), is_type=True)
+            header = None
+            if m["namespace"]:
+                header = Block(_split(m["namespace"]))
+                for i, name in enumerate(header.names):
+                    self.declarations.append(Declaration(name, path + header.names[:i], m.start("namespace"),
+                                                         False, True, in_type, is_certain))
+            elif m["type"] and (pending is None or is_lost):  # `where T : class` after a name is no new type
+                name = m["type"] + (f"`{m['generic'].count(',') + 1}" if m["generic"] else "")
+                header = Block((name,), is_type=True)
+                self.declarations.append(Declaration(name, path, m.start("type"),
+                                                     True, bool(m["public"]), in_type, is_certain))
+            if is_lost:
+                continue
+            if header:
+                pending = header
+            elif m["directive"]:
+                state = self._directive(m["directive"], (stack, pending), branches)
+                is_lost = state is None
+                stack, pending = state or ((Block((_UNKNOWN,)),), None)
+            elif m["using"] or m["alias"]:
+                if is_certain:
+                    block = stack[-1] if stack else file_block
+                    if m["using"]:
+                        block = block._replace(usings=block.usings + (_split(m["using"]),))
+                    else:
+                        block = block._replace(aliases=block.aliases + (m["alias"],))
+                    if stack:
+                        stack = stack[:-1] + (block,)
+                    else:
+                        file_block = block
             elif m["brace"] == "{":
                 stack += (pending or Block(),)
                 pending = None
             elif m["brace"] == "}":
                 stack = stack[:-1]
-            else:  # `;` ends a bodiless declaration such as `record R(int X);`
+            elif m["brace"] == ";":
+                # A file-scoped `namespace X;` stays open to the end of the file. `record R(int X);` has no body.
+                if pending and not pending.is_type:
+                    stack += (pending,)
                 pending = None
             self._offsets.append(m.end())
             self._stacks.append(stack)
+        self.file_usings = file_block.usings
+        self._file_aliases = file_block.aliases
 
     @staticmethod
-    def _directive(name: str, stack: tuple[Block, ...], branches: list) -> tuple[Block, ...]:
-        """The open blocks after a preprocessor line. Every branch starts from the blocks before the #if."""
+    def _directive(name: str, state: tuple, branches: list) -> tuple | None:
+        """The state after a preprocessor line, or None if it depends on the branch that is compiled.
+        Every branch starts from the state before the #if."""
         if name == "if":
-            branches.append([stack, [], False])
+            branches.append((state, []))
         elif name in ("elif", "else") and branches:
-            before, ends, _ = branches[-1]
-            ends.append(stack)
-            branches[-1][2] = name == "else"
+            before, ends = branches[-1]
+            if name == "else":  # one of the branches is always compiled, so the state before #if is no outcome
+                branches[-1] = (None, ends)
+            ends.append(state)
             return before
         elif name == "endif" and branches:
-            before, ends, has_else = branches.pop()
-            ends.append(stack)
-            if not has_else:
-                ends.append(before)
-            # Go on with the first branch's depth, but only trust the blocks that all branches agree on.
-            same = 0
-            while all(len(end) > same and end[same] == ends[0][same] for end in ends):
-                same += 1
-            return ends[0][:same] + (Block((_UNKNOWN,)),) * (len(ends[0]) - same)
-        return stack
+            before, ends = branches.pop()
+            if any(end != state for end in ends) or (before is not None and before != state):
+                return None
+        return state
 
-    def at(self, offset: int) -> tuple[Names, list[Names]]:
-        """The names of the namespaces and types around an offset, and the namespaces that `using`
-        directives inside those `namespace` blocks import."""
+    def at(self, offset: int) -> Scope:
         stack = self._stacks[bisect.bisect_right(self._offsets, offset) - 1]
-        return _path(stack), [using for block in stack for using in block.usings]
+        return Scope(tuple(name for block in stack for name in block.names),
+                     tuple(using for block in stack for using in block.usings),
+                     self._file_aliases + tuple(alias for block in stack for alias in block.aliases))
 
 
 def _split(name: str) -> Names:
     return tuple(part.strip().lstrip("@") for part in name.split("."))
-
-
-def _path(stack: tuple[Block, ...]) -> Names:
-    return tuple(name for block in stack for name in block.names)
 
 
 def has_marker(raw_lines: list[str], line: int, name: str, end_line: int | None = None) -> bool:

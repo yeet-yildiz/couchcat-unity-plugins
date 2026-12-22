@@ -165,36 +165,49 @@ class Scopes(unittest.TestCase):
         self.assertEqual([("A", ()), ("B", ("A",))], found)
 
     def test_public_and_nested(self):
-        found = cs.Scopes("public static partial class A { public enum B { } } internal class C { } class D { }").declarations
-        self.assertEqual([("A", True, False), ("B", True, True), ("C", False, False), ("D", False, False)],
+        found = cs.Scopes("static public partial class A { public enum B { } } internal class C { } public sealed class D { }").declarations
+        self.assertEqual([("A", True, False), ("B", True, True), ("C", False, False), ("D", True, False)],
                          [(d.name, d.is_public, d.in_type) for d in found])
 
-    def test_usings(self):
-        text = "using A;\nusing static B.C;\nusing D = E;\nnamespace N { using global::F.G; HERE; }\nnamespace M { THERE; }"
+    def test_usings_and_aliases(self):
+        text = ("using A;\nusing static B.C;\nusing @D = E;\n"
+                "namespace N { using global::F.G; using H; using I = J; HERE; }\nnamespace M { THERE; }")
         scopes = cs.Scopes(text)
-        self.assertEqual([("A",)], scopes.file_usings)
-        self.assertEqual([("F", "G")], scopes.at(text.index("HERE"))[1])
-        self.assertEqual([], scopes.at(text.index("THERE"))[1])
+        self.assertEqual((("A",),), scopes.file_usings)
+        self.assertEqual((("N",), (("F", "G"), ("H",)), ("D", "I")), scopes.at(text.index("HERE")))
+        self.assertEqual((("M",), (), ("D",)), scopes.at(text.index("THERE")))
 
     def test_a_region_name_is_not_code(self):
         self.assertEqual([("C", ())], self.declared("#region class Helpers {\nclass C { }\n#endregion"))
 
     def test_each_if_branch_starts_from_the_same_scope(self):
-        text = "#if X\nnamespace A {\nONE;\n#elif Y\nnamespace B {\nTWO;\n#else\nnamespace C {\nTHREE;\n#endif\nFOUR;\n}\nnamespace D { FIVE; }"
-        self.assertEqual([("A",), ("B",), ("C",), ("?",), ("D",)],
-                         [self.at(text, m) for m in ("ONE", "TWO", "THREE", "FOUR", "FIVE")])
-
-    def test_an_if_without_else_may_open_and_close_a_block(self):
-        text = "#if X\nnamespace A {\n#endif\nONE;\n#if X\n}\n#endif\nTWO;"
-        self.assertEqual([("?",), ()], [self.at(text, m) for m in ("ONE", "TWO")])
+        text = "#if X\nnamespace A {\nONE;\n}\n#elif Y\nnamespace B {\nTWO;\n}\n  #else\nTHREE;\n  # endif\nnamespace C { FOUR; }"
+        self.assertEqual([("A",), ("B",), (), ("C",)], [self.at(text, m) for m in ("ONE", "TWO", "THREE", "FOUR")])
 
     def test_branches_that_agree_keep_their_names(self):
-        self.assertEqual(("A",), self.at("#if X\nclass A : B {\n#else\nclass A {\n#endif\nHERE; }"))
+        for text in ("#if X\nclass A : B {\n#else\nclass A {\n#endif\nHERE; }",
+                     "#if X\nclass A : B\n#elif Y\nclass A : C\n#else\nclass A\n#endif\n{ HERE; }",
+                     "class A\n#if X\n: B\n#endif\n{ HERE; }"):
+            with self.subTest(text):
+                self.assertEqual(("A",), self.at(text))
+
+    def test_nothing_is_certain_after_branches_that_disagree(self):
+        for opening in ("#if X\nnamespace A {\n#else\nnamespace B {\n#endif", "#if X\nnamespace A {\n#endif",
+                        "#if X\n#else\nnamespace A {\n#endif", "#if X\nnamespace A\n#else\nnamespace B\n#endif\n{",
+                        "#if X\nclass A\n#elif Y\nclass B\n#else\nclass B\n#endif\n{"):
+            with self.subTest(opening):
+                text = opening + "\nenum E { } }\nnamespace C { using D; using F = G; HERE; }"
+                scopes = cs.Scopes(text)
+                self.assertEqual((("?",), (), ()), scopes.at(text.index("HERE")))
+                self.assertEqual([False, False], [d.is_certain for d in scopes.declarations if d.name in "EC"])
+                self.assertEqual([True, True], [d.may_be_global for d in scopes.declarations if d.name in "EC"])
 
     def test_only_unconditional_declarations_and_usings_are_certain(self):
-        scopes = cs.Scopes("#if X\nusing A;\nclass B { }\n#endif\nclass C { }")
-        self.assertEqual([], scopes.file_usings)
-        self.assertEqual([("B", False), ("C", True)], [(d.name, d.is_certain) for d in scopes.declarations])
+        text = "  #if X\nusing A;\nusing F = G;\nclass B { }\n  #endif\nclass C { }\nnamespace N {\n#if X\nusing D;\n#endif\nHERE; }"
+        scopes = cs.Scopes(text)
+        self.assertEqual((), scopes.file_usings)
+        self.assertEqual((("N",), (), ()), scopes.at(text.index("HERE")))
+        self.assertEqual([("B", False), ("C", True), ("N", True)], [(d.name, d.is_certain) for d in scopes.declarations])
 
     def test_unbalanced_source_does_not_crash(self):
         for text in ("}", "#endif", "#else", "#if X\n}", "class", "namespace A {", ""):

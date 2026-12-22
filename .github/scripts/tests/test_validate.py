@@ -281,6 +281,14 @@ class DependencyRules(RepoTest):
             "own type in the generic type of the same name": ("class Use { enum Steamworks { A } }",
                                                               self.REAL.replace("class Use", "class Use<T>")),
             "own type only in some builds": ("#if X\nenum Steamworks { A }\n#endif", self.REAL),
+            "own type under a namespace that depends on #if": (
+                "#if X\nnamespace CouchCat.A\n#else\nnamespace CouchCat.B\n#endif\n{ enum Steamworks { A } }", net % self.REAL),
+            "own type under a namespace that only #else opens": (
+                "#if X\n#else\nnamespace A {\n#endif\nenum Steamworks { A }\n#if X\n#else\n}\n#endif", self.REAL),
+            "global:: with an alias": (ui, "using Steamworks = CouchCat.Beta.Ui.Steamworks; "
+                                       + self.REAL.replace("Steamworks", "global::Steamworks")),
+            "a verbatim member name": ("", self.REAL.replace("SteamClient", "@SteamClient")),
+            "in a range": ("", "class Use { object F(int[] a) => a[..Steamworks.SteamClient.Count]; }"),
             "a region is not a declaration": ("#region enum Steamworks\n#endregion", self.REAL),
             "global:: with a namespaced type": (
                 "namespace CouchCat.Beta { enum Steamworks { A } }",
@@ -299,10 +307,14 @@ class DependencyRules(RepoTest):
 
     def test_r4_a_top_level_namespace_adds_to_the_real_one(self):
         for decoy in ("namespace Steamworks { }", "namespace Steamworks.Decoy { }", "namespace @Steamworks { }",
-                      "#if X\nnamespace Steamworks { }\n#endif"):
+                      "#if X\nnamespace Steamworks { }\n#endif",
+                      "#if X\nnamespace Steamworks\n#else\nnamespace Steamworks\n#endif\n{ }",
+                      "#if X\nnamespace A {\n#endif\nnamespace Steamworks { }"):
             with self.subTest(decoy):
                 line = decoy.count("\n", 0, decoy.index("Steamworks")) + 1
-                self.assertEqual([("Runtime/File0.cs", line), ("Runtime/File1.cs", 1)], self._r4(decoy, self.REAL))
+                found = self._r4(decoy, self.REAL)
+                self.assertIn(("Runtime/File0.cs", line), found)
+                self.assertIn(("Runtime/File1.cs", 1), found)
 
     def test_r4_accepts_our_own_types_and_namespaces(self):
         ui = "namespace CouchCat.Beta.Ui { enum Mirror { H } }"
@@ -319,9 +331,14 @@ class DependencyRules(RepoTest):
             "namespace that ends in Mirror": ("namespace CouchCat.Mirror { enum H { } }", net % use),
             "using inside the namespace": (ui, net % ("using CouchCat.Beta.Ui; " + use)),
             "using at the top of the file": (ui, "using CouchCat.Beta.Ui;\n" + net % use),
-            "after a namespace opened in both branches of an #if": (
-                "#if X\nnamespace A {\n#else\nnamespace B {\n#endif\nclass C { }\n}\n" + ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "after an #if whose branches agree": (
+                "#if X\nclass C : B {\n#else\nclass C {\n#endif\n}\n" + ui, "namespace CouchCat.Beta.Ui { " + use + " }"),
+            "alias at the top of the file": (ui, "using Mirror = CouchCat.Beta.Ui.Mirror;\n" + net % use),
+            "alias inside the namespace": (ui, net % ("using Mirror = CouchCat.Beta.Ui.Mirror; " + use)),
+            "first of two usings": (ui, net % ("using CouchCat.Beta.Ui; using System; " + use)),
             "more of the name": (ui, net % use.replace("Mirror", "Ui.Mirror")),
+            "more of the name, on two lines": (ui, net % use.replace("Mirror", "Ui.\n  Mirror")),
+            "a member through this": (ui, net % "class Use { Ui.Mirror Mirror; string F() => this.Mirror.ToString(); }"),
         }.items():
             with self.subTest(name):
                 self.assertEqual([], self._r4(*sources))
@@ -338,15 +355,32 @@ class DependencyRules(RepoTest):
         self.assertEqual([], lines("public", "Runtime", "Tests/Editor"))
         self.assertEqual([("Tests/Editor/Use.cs", 1)], lines("internal", "Runtime", "Tests/Editor"))
         self.assertEqual([("Runtime/Use.cs", 1)], lines("public", "Tests/Editor", "Runtime"))
+        # Inside a type, `public` is not enough: here the type around it is internal.
+        self.assertEqual([("Tests/Editor/Use.cs", 1)], self._r4(**{
+            "Runtime/Decl.cs": "class Use { public enum Steamworks { A } }",
+            "Tests/Editor/Use.cs": self.REAL}))
 
     def test_r4_an_asmref_puts_a_file_in_the_assembly_it_names(self):
         def lines(reference):
             return self._r4(**{"Runtime/Decl.cs": "namespace CouchCat.Beta { enum Steamworks { A } }",
-                               "Tests/Editor/Ref/Ref.asmref": json.dumps(reference),
+                               "Tests/Editor/Ref/Ref.asmref": reference if isinstance(reference, str) else json.dumps(reference),
                                "Tests/Editor/Ref/Use.cs": "namespace CouchCat.Beta { " + self.REAL + " }"})
         self.assertEqual([], lines({"reference": "CouchCat.Beta"}))
         self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines({"reference": "Somebody.Else"}))
         self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines([]))
+        self.assertEqual([("Tests/Editor/Ref/Use.cs", 1)], lines("{ not json"))
+
+    def test_r4_asmrefs_to_different_foreign_assemblies_do_not_share_types(self):
+        self.assertEqual([("Runtime/B/Use.cs", 1)], self._r4(**{
+            "Runtime/A/A.asmref": json.dumps({"reference": "Somebody.Else"}),
+            "Runtime/A/Decl.cs": "enum Steamworks { A }\nclass Use { object o = Steamworks.A; }",
+            "Runtime/B/B.asmref": json.dumps({"reference": "Another.One"}),
+            "Runtime/B/Use.cs": self.REAL}))
+
+    def test_r4_reports_the_target_of_an_alias(self):
+        for using in ("using M = Mirror;", "using @M = Mirror.NetworkBehaviour;", "using Mirror = Mirror.NetworkBehaviour;"):
+            with self.subTest(using):
+                self.assertEqual([("Runtime/File0.cs", 1)], self._r4(using))
 
     def test_r4_says_how_to_name_an_own_type_it_cannot_see(self):
         write(self.root, BETA + "/Runtime/Base.cs", "class Base { protected enum Mirror { H } }\n")
@@ -354,8 +388,10 @@ class DependencyRules(RepoTest):
         found = self.findings()
         self.assertOnly("R4-third-party", found)
         self.assertIn("If you mean your own Mirror, write more of its name", found[0].msg)
-        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object p = Base.Mirror.H; }\n")
-        self.assertClean(self.findings())
+        write(self.root, BETA + "/Runtime/Derived.cs", "class Derived : Base { object p = Base.Mirror.H; object q = Steamworks.X; }\n")
+        found = self.findings()
+        self.assertOnly("R4-third-party", found)
+        self.assertNotIn("If you mean your own", found[0].msg)  # there is no Steamworks of ours
 
     def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")

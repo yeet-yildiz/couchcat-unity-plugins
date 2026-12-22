@@ -408,10 +408,11 @@ THIRD_PARTY = ("Mirror", "Steamworks")
 
 # These cover `using X;`, `global using X;`, `using static X.Y;`, `using A = X.Y;` and a fully qualified `X.Y`.
 THIRD_PARTY_USING = re.compile(
-    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\b",
+    r"(?:^|[;{}])\s*(?:global\s+)?using\s+(?:static\s+)?(?:@?\w+\s*=\s*)?(?:global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\b"
+    r"(?!\s*=)",  # `using Mirror = X;` only names an alias
     re.M)
 THIRD_PARTY_QUALIFIED = re.compile(
-    r"(?<![\w.])(?P<global>global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\s*\.\s*@?\w")
+    r"(?<!\w)(?P<global>global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\s*\.\s*@?\w")
 
 
 def check_r4(ctx: Context, index: Index) -> None:
@@ -443,9 +444,9 @@ def check_r4(ctx: Context, index: Index) -> None:
         hits = [(m["name"], m.start("name"), "") for m in THIRD_PARTY_USING.finditer(file.text)]
         # `namespace Steamworks {}` adds to the real namespace: code in it sees Facepunch without naming it.
         hits += [(d.name, d.offset, "") for d in file.scopes.declarations
-                 if d.name in THIRD_PARTY and not d.is_type and not d.path]
+                 if d.name in THIRD_PARTY and not d.is_type and d.may_be_global]
         hits += [(m["name"], m.start("name"), own.hint(m["name"], file)) for m in THIRD_PARTY_QUALIFIED.finditer(file.text)
-                 if not own.binds(m["name"], m.start("name"), bool(m["global"]), file)]
+                 if not is_member(file.text, m.start()) and not own.binds(m["name"], m.start("name"), bool(m["global"]), file)]
         reported = set()
         for name, offset, hint in hits:
             allowed = file.package.name == MIRROR_PACKAGE if name == "Mirror" else file.package.name.endswith(".steam")
@@ -453,6 +454,12 @@ def check_r4(ctx: Context, index: Index) -> None:
             if not allowed and line not in reported:
                 reported.add(line)
                 ctx.add("R4-third-party", file.path, f"uses {name} outside the package allowed to use it{hint}", line)
+
+
+def is_member(text: str, offset: int) -> bool:
+    """True for the `Mirror` of `Ui.Mirror`, also when a line break follows the dot, but not of the range `..Mirror.X`."""
+    before = text[:offset].rstrip()
+    return before.endswith(".") and not before.endswith("..")
 
 
 @dataclass
@@ -468,18 +475,18 @@ class OwnNames:
     """Tells our own types and namespaces named Mirror or Steamworks from the real ones.
 
     `Mirror.X` is ours only where C# is sure to find our declaration before the real, global namespace.
-    When in doubt it is reported: writing more of our type's name (`Ui.Mirror.X`) always settles it."""
+    When in doubt it is reported, and `hint` says how to make it certain."""
 
     def __init__(self, index: Index, files: list[SourceFile]):
         self.index = index
-        # (assembly, name, path it is declared in). An assembly sees all of its own declarations, but only
+        # Keys: (assembly, name, path it is declared in). An assembly sees all of its own declarations, but only
         # the public types of the ones it references.
         self.types, self.public_types, self.namespaces = set(), set(), set()
         for file in files:
             for d in file.scopes.declarations:
                 if d.name not in THIRD_PARTY or not d.is_certain:
                     continue
-                key = (self._key(file), d.name, d.path)
+                key = (self._assembly(file), d.name, d.path)
                 if d.is_type:
                     self.types.add(key)
                     if d.is_public and not d.in_type:
@@ -490,11 +497,14 @@ class OwnNames:
                          if d.is_type or d.path}
 
     @staticmethod
-    def _key(file: SourceFile) -> str:
-        return file.assembly.name if file.assembly else f"no assembly in {file.package.name}"
+    def _assembly(file: SourceFile) -> str:
+        if file.assembly:
+            return file.assembly.name
+        # An .asmref to an assembly outside this repo, or no assembly at all. Only the files next to it surely share it.
+        return str(assembly_file(file.path, file.package.dir) or file.package.dir)
 
     def _is_type(self, name: str, path: tuple[str, ...], file: SourceFile) -> bool:
-        if (self._key(file), name, path) in self.types:
+        if (self._assembly(file), name, path) in self.types:
             return True
         return file.assembly is not None and any(
             target is not None and (target.name, name, path) in self.public_types
@@ -504,19 +514,22 @@ class OwnNames:
         """True if `name.X` at this offset, or `global::name.X`, can only be a declaration of ours."""
         if is_global:
             return self._is_type(name, (), file)
-        path, usings = file.scopes.at(offset)
+        path, usings, aliases = file.scopes.at(offset)
+        if name in aliases:  # what the alias stands for is checked where it is defined
+            return True
         if name == "Mirror":
             # A real global namespace wins over a `using` at the top of the file. Facepunch's DLL is visible to
             # every assembly, but Mirror only to one that references it, and that is reported above.
             usings = usings + file.scopes.file_usings
-        return (any(self._is_type(name, path[:i], file) or (self._key(file), name, path[:i]) in self.namespaces
+        return (any(self._is_type(name, path[:i], file) or (self._assembly(file), name, path[:i]) in self.namespaces
                     for i in range(len(path) + 1))
                 or any(self._is_type(name, using, file) for using in usings))
 
     def hint(self, name: str, file: SourceFile) -> str:
         if (file.package.name, name) not in self.packages:
             return ""
-        return f". If you mean your own {name}, write more of its name, such as Ui.{name}.X (see G4 in AGENTS.md)"
+        return (f". If you mean your own {name}, write more of its name: Ui.{name}.X for a type in a namespace Ui, "
+                f"this.{name}.X for a member (see G4 in AGENTS.md)")
 
 
 # ---------------------------------------------------------------------------
