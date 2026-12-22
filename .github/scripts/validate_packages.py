@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import doc_links
-from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, Scopes, line_of, scan, strip
+from cs_source import DETERMINISM, FIND, IVT, UNGUARDED_INVOKE, Scopes, blank_directives, line_of, scan, strip
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 MIRROR_PACKAGE = "com.couchcat.net.mirror"
@@ -414,6 +414,9 @@ THIRD_PARTY_USING = re.compile(
 THIRD_PARTY_QUALIFIED = re.compile(
     r"(?<!\w)(?P<global>global\s*::\s*)?@?(?P<name>Mirror|Steamworks)\s*\.\s*@?\w")
 
+# From the start of a statement: `using A = ` or `using static `.
+USING_TARGET = re.compile(r"\s*(?:global\s+)?using\s+(?:static\b|@?\w+\s*=)")
+
 
 def check_r4(ctx: Context, index: Index) -> None:
     allowed_guids = {TESTRUNNER_GUID} | {g.lower() for g in ctx.config.get("allowedGuids", {})}
@@ -438,7 +441,7 @@ def check_r4(ctx: Context, index: Index) -> None:
         for cs in sorted(pkg.dir.rglob("*.cs")):
             if not unity_ignores(cs, pkg.dir):
                 text = strip(cs.read_text(encoding="utf-8-sig"))
-                files.append(SourceFile(cs, pkg, index.assembly_of(cs, pkg.dir), text, Scopes(text)))
+                files.append(SourceFile(cs, pkg, index.assembly_of(cs, pkg.dir), blank_directives(text), Scopes(text)))
     own = OwnNames(index, files)
     for file in files:
         hits = [(m["name"], m.start("name"), "") for m in THIRD_PARTY_USING.finditer(file.text)]
@@ -467,7 +470,7 @@ class SourceFile:
     path: Path
     package: Package
     assembly: Asmdef | None
-    text: str  # without comments and strings
+    text: str  # without comments, strings and preprocessor lines
     scopes: Scopes
 
 
@@ -515,12 +518,15 @@ class OwnNames:
         if is_global:
             return self._is_type(name, (), file)
         path, usings, aliases = file.scopes.at(offset)
-        if name in aliases:  # what the alias stands for is checked where it is defined
-            return True
-        if name == "Mirror":
+        statement = max(file.text.rfind(c, 0, offset) for c in ";{}") + 1
+        if USING_TARGET.match(file.text, statement):  # C# looks up the target without the usings next to it
+            usings, aliases = (), ()
+        elif name == "Mirror":
             # A real global namespace wins over a `using` at the top of the file. Facepunch's DLL is visible to
             # every assembly, but Mirror only to one that references it, and that is reported above.
             usings = usings + file.scopes.file_usings
+        if name in aliases:  # what the alias stands for is checked where it is defined
+            return True
         return (any(self._is_type(name, path[:i], file) or (self._assembly(file), name, path[:i]) in self.namespaces
                     for i in range(len(path) + 1))
                 or any(self._is_type(name, using, file) for using in usings))

@@ -171,10 +171,10 @@ class Scopes(unittest.TestCase):
 
     def test_usings_and_aliases(self):
         text = ("using A;\nusing static B.C;\nusing @D = E;\n"
-                "namespace N { using global::F.G; using H; using I = J; HERE; }\nnamespace M { THERE; }")
+                "namespace N { using global::F.G; using H; using I = J; using K = L; HERE; }\nnamespace M { THERE; }")
         scopes = cs.Scopes(text)
         self.assertEqual((("A",),), scopes.file_usings)
-        self.assertEqual((("N",), (("F", "G"), ("H",)), ("D", "I")), scopes.at(text.index("HERE")))
+        self.assertEqual((("N",), (("F", "G"), ("H",)), ("D", "I", "K")), scopes.at(text.index("HERE")))
         self.assertEqual((("M",), (), ("D",)), scopes.at(text.index("THERE")))
 
     def test_a_region_name_is_not_code(self):
@@ -203,7 +203,7 @@ class Scopes(unittest.TestCase):
                 self.assertEqual([True, True], [d.may_be_global for d in scopes.declarations if d.name in "EC"])
 
     def test_only_unconditional_declarations_and_usings_are_certain(self):
-        text = "  #if X\nusing A;\nusing F = G;\nclass B { }\n  #endif\nclass C { }\nnamespace N {\n#if X\nusing D;\n#endif\nHERE; }"
+        text = "  #if X\nusing A;\nusing F = G;\nclass B { }\n  # endif\nclass C { }\nnamespace N {\n#if X\nusing D;\n#endif\nHERE; }"
         scopes = cs.Scopes(text)
         self.assertEqual((), scopes.file_usings)
         self.assertEqual((("N",), (), ()), scopes.at(text.index("HERE")))

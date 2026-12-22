@@ -289,6 +289,12 @@ class DependencyRules(RepoTest):
                                        + self.REAL.replace("Steamworks", "global::Steamworks")),
             "a verbatim member name": ("", self.REAL.replace("SteamClient", "@SteamClient")),
             "in a range": ("", "class Use { object F(int[] a) => a[..Steamworks.SteamClient.Count]; }"),
+            "in the target of an alias, next to a using": (
+                ui, net % "using CouchCat.Beta.Ui; using L = System.Lazy<Steamworks.SteamClient>;"),
+            "in the target of an alias, next to an alias": (
+                ui, "using Steamworks = CouchCat.Beta.Ui.Steamworks; using L = System.Lazy<Steamworks.SteamClient>;"),
+            "in the target of using static, next to an alias": (
+                ui, net % ("using Steamworks = CouchCat.Beta.Ui.Steamworks; using static System.Lazy<Steamworks.SteamClient>;")),
             "a region is not a declaration": ("#region enum Steamworks\n#endregion", self.REAL),
             "global:: with a namespaced type": (
                 "namespace CouchCat.Beta { enum Steamworks { A } }",
@@ -296,6 +302,12 @@ class DependencyRules(RepoTest):
         }.items():
             with self.subTest(name):
                 self.assertEqual([("Runtime/File1.cs", 1)], self._r4(*sources))
+
+    def test_r4_ignores_the_text_of_preprocessor_lines(self):
+        for line in ("#region Joins a lobby.", "  # warning Clean this up."):
+            with self.subTest(line):
+                self.assertEqual([("Runtime/File0.cs", 2)], self._r4(line + "\n" + self.REAL))
+        self.assertEqual([], self._r4("#region Mirror.Something\n#endregion"))
 
     def test_r4_reports_every_spelling_of_global(self):
         for alias in ("global::", "global :: ", "global::/*x*/", "global::@"):
@@ -378,9 +390,9 @@ class DependencyRules(RepoTest):
             "Runtime/B/Use.cs": self.REAL}))
 
     def test_r4_reports_the_target_of_an_alias(self):
-        for using in ("using M = Mirror;", "using @M = Mirror.NetworkBehaviour;", "using Mirror = Mirror.NetworkBehaviour;"):
+        for using in ("using M = Mirror;", "using @M = Mirror;", "using @M = Mirror.NetworkBehaviour;", "using Mirror = Mirror.NetworkBehaviour;"):
             with self.subTest(using):
-                self.assertEqual([("Runtime/File0.cs", 1)], self._r4(using))
+                self.assertEqual([("Runtime/File0.cs", 2)], self._r4("using System;\n" + using))
 
     def test_r4_says_how_to_name_an_own_type_it_cannot_see(self):
         write(self.root, BETA + "/Runtime/Base.cs", "class Base { protected enum Mirror { H } }\n")
@@ -392,6 +404,9 @@ class DependencyRules(RepoTest):
         found = self.findings()
         self.assertOnly("R4-third-party", found)
         self.assertNotIn("If you mean your own", found[0].msg)  # there is no Steamworks of ours
+        write(self.root, BETA + "/Runtime/Decoy.cs", "namespace Steamworks { }\n")
+        for finding in self.findings():
+            self.assertNotIn("If you mean your own", finding.msg)  # nor is this one: it is part of the real one
 
     def test_r4_a_type_named_mirror_does_not_hide_a_using(self):
         write(self.root, "Packages/com.couchcat.beta/Runtime/Mirror.cs", "public enum Mirror { A }\n")

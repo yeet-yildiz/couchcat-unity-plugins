@@ -1,15 +1,17 @@
 """C# source helpers for the code-pattern checks: comment/string stripping, markers and patterns.
 
 These are regex checks over text, not a compiler. Known false negatives: `using static
-UnityEngine.Time;`, type aliases other than `= UnityEngine.Random`, reflection, and code in the holes
-of an interpolated string. Known false positives: `new Random(` also matches Unity.Mathematics.Random, and a user type named `Time` with
-a member named `time`. The planned Roslyn analyzer (#24) is the real answer.
+UnityEngine.Time;`, type aliases other than `= UnityEngine.Random`, reflection, and code in the
+holes of an interpolated string. Known false positives: `new Random(` also matches
+Unity.Mathematics.Random, and a user type named `Time` with a member named `time`. The planned
+Roslyn analyzer (#24) is the real answer.
 
 `Scopes` finds the enclosing namespaces and types for R4. It only vouches for what it can see, so
 these make R4 report a name that is really ours: a field or property named `Mirror`; a type that is
-inherited from a base class or imported by `using static`; a `using` with a relative name; an
-`internal` type or a namespace of another assembly; anything declared or imported inside #if; and
-anything after an #if whose branches leave different blocks open, up to the end of the file.
+inherited from a base class or imported by `using static`; a `using` with a relative name, or whose
+target is found through another `using`; an `internal` type or a namespace of another assembly;
+anything declared or imported inside #if; and anything after an #if whose branches leave different
+blocks open, up to the end of the file.
 
 C# 11 raw string literals (triple quotes) are not handled; Unity 6 compiles C# 9.
 """
@@ -186,11 +188,12 @@ _SCOPE_TOKEN = re.compile(
     rf"|\bnamespace\s+(?P<namespace>{_NAME})"
     rf"|\busing\s+(?:global\s*::\s*)?(?P<using>{_NAME})\s*;"
     r"|\busing\s+@?(?P<alias>\w+)\s*="
-    rf"|(?P<public>\b{_MODIFIERS}public\s+{_MODIFIERS})?"
+    rf"|(?P<public>\bpublic\s+{_MODIFIERS})?"
     r"\b(?:record(?:\s+(?:class|struct))?|class|struct|interface|enum)\s+@?(?P<type>\w+)\s*(?P<generic><[^<>{;]*>)?"
     r"|(?P<brace>[{};])",
     re.M,
 )
+_DIRECTIVE = re.compile(r"^[ \t]*#[^\n]*", re.M)
 _UNKNOWN = "?"  # stands for all scopes once #if branches have left different blocks open
 
 Names = tuple[str, ...]
@@ -252,7 +255,7 @@ class Scopes:
                 for i, name in enumerate(header.names):
                     self.declarations.append(Declaration(name, path + header.names[:i], m.start("namespace"),
                                                          False, True, in_type, is_certain))
-            elif m["type"] and (pending is None or is_lost):  # `where T : class` after a name is no new type
+            elif m["type"] and pending is None:  # `where T : class` after a name is no new type
                 name = m["type"] + (f"`{m['generic'].count(',') + 1}" if m["generic"] else "")
                 header = Block((name,), is_type=True)
                 self.declarations.append(Declaration(name, path, m.start("type"),
@@ -314,6 +317,11 @@ class Scopes:
         return Scope(tuple(name for block in stack for name in block.names),
                      tuple(using for block in stack for using in block.usings),
                      self._file_aliases + tuple(alias for block in stack for alias in block.aliases))
+
+
+def blank_directives(stripped: str) -> str:
+    """Replaces preprocessor lines with spaces: the text of a #region is not code."""
+    return _DIRECTIVE.sub(lambda m: " " * len(m[0]), stripped)
 
 
 def _split(name: str) -> Names:
