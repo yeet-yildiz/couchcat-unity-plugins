@@ -290,7 +290,7 @@ class DependencyRules(RepoTest):
             "a verbatim member name": ("", self.REAL.replace("SteamClient", "@SteamClient")),
             "in a range": ("", "class Use { object F(int[] a) => a[..Steamworks.SteamClient.Count]; }"),
             "in the target of an alias, next to a using": (
-                ui, net % "using CouchCat.Beta.Ui; using L = System.Lazy<Steamworks.SteamClient>;"),
+                ui, net % "using CouchCat.Beta.Ui; using @L = System.Lazy<Steamworks.SteamClient>;"),
             "in the target of an alias, next to an alias": (
                 ui, "using Steamworks = CouchCat.Beta.Ui.Steamworks; using L = System.Lazy<Steamworks.SteamClient>;"),
             "in the target of using static, next to an alias": (
@@ -306,7 +306,7 @@ class DependencyRules(RepoTest):
     def test_r4_ignores_the_text_of_preprocessor_lines(self):
         for line in ("#region Joins a lobby.", "  # warning Clean this up."):
             with self.subTest(line):
-                self.assertEqual([("Runtime/File0.cs", 2)], self._r4(line + "\n" + self.REAL))
+                self.assertEqual([("Runtime/File0.cs", 2)], self._r4(line + "\nSteamworks.SteamClient c;"))
         self.assertEqual([], self._r4("#region Mirror.Something\n#endregion"))
 
     def test_r4_reports_every_spelling_of_global(self):

@@ -299,6 +299,8 @@ class Scopes:
         """The state after a preprocessor line, or None if it depends on the branch that is compiled.
         Every branch starts from the state before the #if."""
         if name == "if":
+            if state[1] and not state[1].is_type:  # `namespace A`, and a branch may go on with `.B`
+                return None
             branches.append((state, []))
         elif name in ("elif", "else") and branches:
             before, ends = branches[-1]

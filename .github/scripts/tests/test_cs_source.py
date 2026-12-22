@@ -177,6 +177,9 @@ class Scopes(unittest.TestCase):
         self.assertEqual((("N",), (("F", "G"), ("H",)), ("D", "I", "K")), scopes.at(text.index("HERE")))
         self.assertEqual((("M",), (), ("D",)), scopes.at(text.index("THERE")))
 
+    def test_blanking_directives_keeps_every_offset(self):
+        self.assertEqual("a\n" + " " * 12 + "\nb # c", cs.blank_directives("a\n  #region X.\nb # c"))
+
     def test_a_region_name_is_not_code(self):
         self.assertEqual([("C", ())], self.declared("#region class Helpers {\nclass C { }\n#endregion"))
 
@@ -194,6 +197,7 @@ class Scopes(unittest.TestCase):
     def test_nothing_is_certain_after_branches_that_disagree(self):
         for opening in ("#if X\nnamespace A {\n#else\nnamespace B {\n#endif", "#if X\nnamespace A {\n#endif",
                         "#if X\n#else\nnamespace A {\n#endif", "#if X\nnamespace A\n#else\nnamespace B\n#endif\n{",
+                        "namespace A\n#if X\n.B\n#endif\n{",
                         "#if X\nclass A\n#elif Y\nclass B\n#else\nclass B\n#endif\n{"):
             with self.subTest(opening):
                 text = opening + "\nenum E { } }\nnamespace C { using D; using F = G; HERE; }"
