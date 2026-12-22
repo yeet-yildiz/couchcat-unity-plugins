@@ -2,7 +2,7 @@
 
 Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding networking, players, split screen, input and interaction from scratch.
 
-Status: `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
+Status: `com.couchcat.core` has events and content keys, with the byte codec, teardown and logging still to come (issue #11). `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
 
 ---
 
@@ -30,6 +30,7 @@ Status: `com.couchcat.net` has its interfaces and the local (couch play) impleme
 ```
 couchcat-unity-plugins/
   Packages/
+    com.couchcat.core/          events, content keys; every package may depend on it
     com.couchcat.net/           network-agnostic interfaces + local implementation
     com.couchcat.splitscreen/   depends on net
     (next) com.couchcat.net.mirror
@@ -69,6 +70,10 @@ In Blackjack Mayhem, Mirror is copied into `Assets/Mirror` rather than installed
 ---
 
 ## Systems
+
+### 0. Core (`com.couchcat.core`)
+
+What the other packages share, so they don't each solve it again: events that survive a throwing subscriber, a re-entrancy guard, and stable content keys. It depends on nothing but Unity. Details: [core README](Packages/com.couchcat.core/README.md).
 
 ### 1. Networking and players (`com.couchcat.net`)
 

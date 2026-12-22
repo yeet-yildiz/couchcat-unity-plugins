@@ -10,3 +10,4 @@ All notable changes to this package. The whole repo is versioned and tagged toge
 
 ### Changed
 - Requires Unity 6000.3 (#10).
+- The PlayMode test assembly's root namespace matches its code (#11).

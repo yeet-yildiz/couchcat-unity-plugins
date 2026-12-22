@@ -1,0 +1,14 @@
+{
+  "name": "com.couchcat.core",
+  "version": "0.1.0",
+  "displayName": "CouchCat Core",
+  "description": "Building blocks every other CouchCat package may use: events that survive a throwing subscriber, a re-entrancy guard, and stable 64-bit content keys.",
+  "unity": "6000.3",
+  "author": {
+    "name": "CouchCat"
+  },
+  "dependencies": {},
+  "couchcat": {
+    "tier": 0
+  }
+}

@@ -27,7 +27,7 @@ Tiers are declared in each `package.json` as `"couchcat": {"tier": N}`.
 
 | Tier | Packages |
 | --- | --- |
-| 0 | core ([#11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11), planned) |
+| 0 | `core` |
 | 1 | `net`, content ([#15](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/15)), platform ([#21](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/21)), save ([#23](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/23)) |
 | 2 | flow ([#16](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/16)), input ([#17](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/17)), `save.net` ([#23](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/23)), `net.prediction` ([#26](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/26)) |
 | 3 | `splitscreen`, interaction ([#19](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/19)) |
@@ -44,15 +44,15 @@ Tiers are declared in each `package.json` as `"couchcat": {"tier": N}`.
 
 ## Code
 
-- **C1.** One throwing subscriber must not stop the others. Raise events through `SafeEvents` (net, internal); `SafeEvent<T>` is **planned** ([#11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11)). A bare `?.Invoke(` in `Runtime/` needs `// unguarded: <reason>`. Source: P1. *Checked by* `unguarded-invoke` (warns).
+- **C1.** One throwing subscriber must not stop the others. Raise events through core's `SafeEvent<T>`. Net still uses its own internal `SafeEvents` until [#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14). A bare `?.Invoke(` in `Runtime/` needs `// unguarded: <reason>`. Source: P1. *Checked by* `unguarded-invoke` (warns).
 - **C2.** Change state first, raise events last, and never make cleanup depend on subscriber order. `Teardown` is **planned** ([#11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11)). Source: P2, [net README, Rules](Packages/com.couchcat.net/README.md#rules).
-- **C3.** Handlers never run inside `Send`, and re-entrant entry points are guarded. `ReentrancyGuard` is **planned** ([#11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11)). Source: P3, [net README, Rules](Packages/com.couchcat.net/README.md#rules).
+- **C3.** Handlers never run inside `Send`, and re-entrant entry points are guarded with core's `ReentrancyGuard`. Net's `Dispatch` still uses its own flag until [#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14). Source: P3, [net README, Rules](Packages/com.couchcat.net/README.md#rules).
 - **C4.** Editor and development builds may add checks, never different behaviour. Source: [P4](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
 - **C5.** An editor check and the runtime share one predicate, for example `SpawnablePrefabs.FindProblems`. Source: [P6](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
 - **C6.** No `Find*` lookups or singletons in `Runtime/`. Pass dependencies in; the composition root is **planned** ([#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14)). A justified exception carries `// find: <reason>`. Source: P10. *Checked by* `find`.
 - **C7.** Authority logic reads time from `IGameClock` and randomness from `NetRandom` (**planned**, [#16](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/16)). Packages marked `"deterministic": true` use no `UnityEngine.Random`, `System.Random`, `Time.time` and friends, `DateTime.Now` or `StartCoroutine`. Net allows them only on a `// time-source: <reason>` line. Source: P13. *Checked by* `determinism`.
 - **C8.** Phases are data, not coroutines, so they can be serialized. Data-only state machines are **planned** ([#16](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/16)). Source: P11.
-- **C9.** Identify content by key, never by an enum value on the wire. `ContentKey` is **planned** ([#11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11), [#15](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/15)). Source: P14.
+- **C9.** Identify content by key, never by an enum value on the wire. Core has `ContentKey`; definitions and catalogs are **planned** ([#15](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/15)). Source: P14, [core README](Packages/com.couchcat.core/README.md#content-keys).
 - **C10.** In net code use `IGameSession.IsAuthority` and `IReadOnlyLocalPlayerRegistry.IsLocal`, store ids rather than references, and spawn only through `ISpawner`. Source: [net README, Rules](Packages/com.couchcat.net/README.md#rules).
 - **C11.** Per-frame code allocates nothing: no boxing, and `for` over `IReadOnlyList`. Allocation assertions are **planned** ([#12](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/12)). Source: P8.
 - **C12.** Gate input in one place, through the input package (**planned**, [#17](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/17)). Source: P12.

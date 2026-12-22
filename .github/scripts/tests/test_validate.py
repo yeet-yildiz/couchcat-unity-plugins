@@ -489,6 +489,7 @@ class CodePatterns(RepoTest):
         runtime_file(self, "beta", "Bad.cs", "class Bad { void F() { E?.Invoke(); } }\n")
         message = self.run_findings()[0].msg
         self.assertNotIn("SafeEvents", message)
+        self.assertIn("SafeEvent<T> from com.couchcat.core", message)
         self.assertIn("// unguarded:", message)
 
     def test_marker_on_the_same_line_or_the_line_above_is_fine(self):

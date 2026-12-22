@@ -75,10 +75,10 @@ def default_assembly(name: str) -> str:
     return "CouchCat." + ".".join(pascal(s) for s in name.split("."))
 
 
-def asmdef(name: str, references: list[str], editor: bool = False, test: bool = False) -> str:
+def asmdef(name: str, references: list[str], editor: bool = False, test: bool = False, namespace: str | None = None) -> str:
     data = {
         "name": name,
-        "rootNamespace": name,
+        "rootNamespace": namespace or name,
         "references": references,
         "includePlatforms": ["Editor"] if editor else [],
         "excludePlatforms": [],
@@ -125,7 +125,8 @@ def playmode_test(asm: str, cls: str) -> str:
 
 def add_playmode_files(writer: Writer, asm: str, cls: str, references: list[str]) -> None:
     writer.file(f"Tests/PlayMode/{asm}.PlayModeTests.asmdef",
-                asmdef(f"{asm}.PlayModeTests", [asm] + references + ["UnityEngine.TestRunner"], test=True))
+                asmdef(f"{asm}.PlayModeTests", [asm] + references + ["UnityEngine.TestRunner"],
+                       test=True, namespace=f"{asm}.Tests"))
     writer.file(f"Tests/PlayMode/{cls}PlayModeSmokeTests.cs", playmode_test(asm, cls))
 
 

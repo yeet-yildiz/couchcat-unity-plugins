@@ -42,6 +42,10 @@ class NewPackage(RepoTest):
         self.assertTrue((pkg / "Tests/Editor/CouchCat.Demo.Tests.asmdef").is_file())
         self.assertTrue((pkg / "Tests/PlayMode/CouchCat.Demo.PlayModeTests.asmdef").is_file())
         self.assertIn("[UnityTest]", (pkg / "Tests/PlayMode/DemoPlayModeSmokeTests.cs").read_text())
+        for asmdef in pkg.rglob("*.asmdef"):  # a script created in Unity must get the namespace of its neighbours
+            namespace = json.loads(asmdef.read_text())["rootNamespace"]
+            for cs in asmdef.parent.glob("*Tests.cs"):
+                self.assertIn(f"namespace {namespace}\n", cs.read_text())
         guids = [line.split(":")[1].strip() for meta in self.root.rglob("*.meta")
                  for line in meta.read_text().splitlines() if line.startswith("guid:")]
         self.assertEqual(len(guids), len(set(guids)))
