@@ -29,12 +29,30 @@ class MakeCiProject(RepoTest):
         outside = self.root.parent / "someone-elses-game"
         (outside / "Packages").mkdir(parents=True)
         (outside / "Packages/manifest.json").write_text('{"dependencies": {"x": "1"}}', encoding="utf-8")
-        for target in (str(outside), "../someone-elses-game", str(self.root)):
+        for target in (str(outside), "../someone-elses-game"):
             with self.subTest(target):
                 code, out = run("--root", str(self.root), target, "6000.3.23f1")
                 self.assertEqual(2, code)
                 self.assertIn("outside this repo", out)
         self.assertEqual('{"dependencies": {"x": "1"}}', (outside / "Packages/manifest.json").read_text(encoding="utf-8"))
+
+    def test_the_repo_root_is_refused_with_its_own_message(self):
+        for target in (".", str(self.root)):
+            with self.subTest(target):
+                code, out = run("--root", str(self.root), target, "6000.3.23f1")
+                self.assertEqual(2, code)
+                self.assertIn("not the repo root", out)
+                self.assertNotIn("outside this repo", out)
+        self.assertFalse((self.root / "Packages/manifest.json").exists())
+
+    def test_a_project_dir_in_the_packages_folder_is_refused_and_nothing_is_written(self):
+        before = sorted(self.root.rglob("*"))
+        for target in ("Packages", "Packages/com.couchcat.beta", "Packages/new", str(self.root / "Packages")):
+            with self.subTest(target):
+                code, out = run("--root", str(self.root), target, "6000.3.23f1")
+                self.assertEqual(2, code)
+                self.assertIn("can't be Packages/", out)
+                self.assertEqual(before, sorted(self.root.rglob("*")))
 
     def test_only_adds_the_closure_and_tests_just_the_package(self):
         self.assertEqual(0, run("--root", str(self.root), "out", "6000.3.23f1", "--only", "com.couchcat.beta")[0])
