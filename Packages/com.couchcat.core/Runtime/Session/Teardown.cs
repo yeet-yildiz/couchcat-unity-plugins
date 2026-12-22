@@ -30,10 +30,10 @@ namespace CouchCat.Core
     /// <summary>The cleanup of one session. Systems add their steps while it runs, and the session runs them once when it ends.</summary>
     /// <remarks>
     /// <para>Steps run in reverse order: what was set up last, and may rely on the rest, goes first. A
-    /// step that throws is logged, and the others still run.</para>
-    /// <para>Create a new one for every session. A session must change its own state and run its
-    /// teardown before it raises its "stopped" event. A handler of that event can then start the next
-    /// session at once, and the old cleanup can't touch it.</para>
+    /// step that throws is logged, and the others still run. A combined delegate (<c>a + b</c>) is one step.</para>
+    /// <para>Create a new one for every session, and keep it until the next session starts. A session must
+    /// run its teardown and change its own state before it raises its "stopped" event. A handler of that
+    /// event can then start the next session at once, and the old cleanup can't touch it.</para>
     /// <para>Main thread only.</para>
     /// </remarks>
     public sealed class Teardown

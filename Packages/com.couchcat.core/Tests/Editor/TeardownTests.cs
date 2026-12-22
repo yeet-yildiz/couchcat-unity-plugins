@@ -92,26 +92,66 @@ namespace CouchCat.Core.Tests
         }
 
         [Test]
-        public void Add_RejectsNull() => Assert.Throws<ArgumentNullException>(() => teardown.Add(RunOn.Always, null));
+        public void AStepForEnded_AddedTooLate_RunsAtOnce_AfterEnded()
+        {
+            teardown.Run(TeardownReason.Ended);
+            Add(RunOn.Ended, "a");
+            Assert.AreEqual("a", ran);
+        }
 
-        /// <summary>The smallest session that follows the rules in <see cref="Teardown"/>'s docs.</summary>
+        [Test]
+        public void Add_RejectsNull_AlsoWhenItIsTooLate()
+        {
+            Assert.Throws<ArgumentNullException>(() => teardown.Add(RunOn.Always, null));
+            teardown.Run(TeardownReason.Ended);
+            Assert.Throws<ArgumentNullException>(() => teardown.Add(RunOn.Always, null));
+        }
+
+        /// <summary>The session from the README.</summary>
         private sealed class Session
         {
             private readonly SafeEvent stopped = new SafeEvent();
             private int generation;
+            private bool active;
 
             public event Action Stopped { add => stopped.Add(value); remove => stopped.Remove(value); }
             public Teardown Teardown { get; private set; }
 
-            public void Start() => Teardown = new Teardown(++generation);
+            public void Start()
+            {
+                if (active) throw new InvalidOperationException("already running");
+                active = true;
+                Teardown = new Teardown(++generation);
+            }
 
             public void Stop(TeardownReason reason)
             {
-                var ending = Teardown;
-                Teardown = null;
-                ending.Run(reason);
+                if (!active || Teardown.HasStarted) return;
+                Teardown.Run(reason);
+                active = false;
                 stopped.Invoke();
             }
+        }
+
+        [Test]
+        public void AStep_CanStopTheSessionAgain_AndAddALateStep()
+        {
+            var session = new Session();
+            session.Stopped += () => ran += "stopped";
+            session.Start();
+            session.Teardown.Add(RunOn.Always, () => ran += "a,");
+            session.Teardown.Add(RunOn.Always, () =>
+            {
+                session.Stop(TeardownReason.Ended);
+                session.Teardown.Add(RunOn.Always, () => ran += "late,");
+                ran += "b,";
+            });
+            session.Stop(TeardownReason.Ended);
+            session.Stop(TeardownReason.Ended);
+            Assert.AreEqual("late,b,a,stopped", ran);
+
+            session.Teardown.Add(RunOn.Always, () => ran += ",later"); // no new session yet
+            Assert.AreEqual("late,b,a,stopped,later", ran);
         }
 
         [Test]

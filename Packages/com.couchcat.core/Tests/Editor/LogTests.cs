@@ -1,4 +1,6 @@
+using System;
 using System.Reflection;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -30,8 +32,8 @@ namespace CouchCat.Core.Tests
             Log.Info("Net", "started");
             LogAssert.Expect(LogType.Warning, "[Net] HOST | slow");
             Log.Warning("Net", "slow");
-            LogAssert.Expect(LogType.Error, "[Net] HOST | failed");
-            Log.Error("Net", "failed");
+            LogAssert.Expect(LogType.Error, "[Net] HOST | failed {0} {\"a\":1}");
+            Log.Error("Net", "failed {0} {\"a\":1}"); // braces are text, not a format
         }
 
         [Test]
@@ -70,6 +72,53 @@ namespace CouchCat.Core.Tests
             code();
             code(); // the first repeat can JIT
             Assert.That(code, Is.Not.AllocatingGCMemory());
+        }
+
+        /// <summary>Counts instead of logging, so the threads spend their time in <see cref="Log"/>.</summary>
+        private sealed class CountingHandler : ILogHandler
+        {
+            public int Count;
+            public void LogFormat(LogType type, UnityEngine.Object context, string format, params object[] args) => Interlocked.Increment(ref Count);
+            public void LogException(Exception exception, UnityEngine.Object context) => Interlocked.Increment(ref Count);
+        }
+
+        [Test]
+        public void Once_LogsOnce_AlsoFromSeveralThreads()
+        {
+            var messages = new string[20_000];
+            for (int i = 0; i < messages.Length; i++) messages[i] = "message " + i;
+            var counting = new CountingHandler();
+            int failed = 0;
+            var threads = new Thread[4];
+            using var start = new Barrier(threads.Length);
+            for (int i = 0; i < threads.Length; i++)
+            {
+                threads[i] = new Thread(() =>
+                {
+                    try
+                    {
+                        start.SignalAndWait();
+                        foreach (string message in messages) Log.Once(LogType.Log, "A", message);
+                    }
+                    catch (Exception)
+                    {
+                        Interlocked.Increment(ref failed);
+                    }
+                });
+            }
+
+            var original = Debug.unityLogger.logHandler;
+            Debug.unityLogger.logHandler = counting;
+            try
+            {
+                foreach (var thread in threads) thread.Start();
+                foreach (var thread in threads) thread.Join();
+            }
+            finally
+            {
+                Debug.unityLogger.logHandler = original;
+            }
+            Assert.AreEqual((0, messages.Length), (failed, counting.Count));
         }
 
         [Test]

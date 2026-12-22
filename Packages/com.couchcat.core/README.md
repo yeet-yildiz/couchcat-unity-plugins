@@ -76,22 +76,23 @@ Vector3 at = buffer.ReadVector3();
 
 ```csharp
 // when the session starts
+active = true;
 teardown = new Teardown(++generation);
 
 // while it runs, each system adds its own cleanup
-session.Teardown.Add(RunOn.Always, queue.Clear);      // belongs to this machine
-session.Teardown.Add(RunOn.Ended, DeleteRunSave);     // ends the session for everyone
+session.Teardown.Add(RunOn.Always, queue.Clear);   // belongs to this machine
+session.Teardown.Add(RunOn.Ended, DeleteRunSave);  // ends the session for everyone
 
-// when it ends: own state first, then the steps, then the event
-var ending = teardown;
-teardown = null;
-ending.Run(TeardownReason.Ended);
-stopped.Invoke();                                     // a handler may start the next session here
+// when it ends
+if (!active || teardown.HasStarted) return;        // a step may try to end it again
+teardown.Run(TeardownReason.Ended);                // still active, so a new session can't start yet
+active = false;
+stopped.Invoke();                                  // a handler may start the next session here
 ```
 
 - On `TeardownReason.Migrating` the session continues on another machine, so the `RunOn.Ended` steps are skipped.
-- Steps run in reverse order. One that throws is logged, and the others still run.
-- A step added after the teardown started runs at once, so nothing set up late is left behind.
+- Steps run in reverse order. One that throws is logged, and the others still run. A combined delegate (`a + b`) is one step.
+- Keep the finished teardown until the next session starts. A step added to it late runs at once (or is skipped, if it isn't for that reason), so nothing set up late is left behind.
 
 ## Logging
 
