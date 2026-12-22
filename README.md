@@ -1,6 +1,6 @@
 # CouchCat Unity Plugins
 
-Shared Unity packages for CouchCat games: network-agnostic players and networking (`com.couchcat.net`), split screen, and more to come. Each plugin lives in its own folder under `Packages/` and installs on its own.
+Shared Unity packages for CouchCat games: shared building blocks (`com.couchcat.core`), network-agnostic players and networking (`com.couchcat.net`), split screen, and more to come. Each plugin lives in its own folder under `Packages/` and installs on its own.
 
 See [SYSTEMS.md](SYSTEMS.md) for the plan and design decisions.
 
