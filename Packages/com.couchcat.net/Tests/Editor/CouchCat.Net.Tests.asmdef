@@ -2,6 +2,7 @@
     "name": "CouchCat.Net.Tests",
     "rootNamespace": "CouchCat.Net.Tests",
     "references": [
+        "CouchCat.Core",
         "CouchCat.Net",
         "CouchCat.Net.Editor",
         "CouchCat.Net.TestSupport",

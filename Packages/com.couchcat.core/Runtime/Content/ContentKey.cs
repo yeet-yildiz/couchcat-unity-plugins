@@ -1,5 +1,4 @@
 using System;
-using System.Text;
 
 namespace CouchCat.Core
 {
@@ -18,9 +17,6 @@ namespace CouchCat.Core
     public readonly struct ContentKey : IEquatable<ContentKey>
     {
         private const int StackBytes = 256;
-
-        // Throws on a lone surrogate. The default encoding replaces it, so broken ids would share a key.
-        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         /// <summary>No content. <see cref="IsValid"/> is false.</summary>
         public static readonly ContentKey None = default;
@@ -41,9 +37,9 @@ namespace CouchCat.Core
         public static ContentKey FromId(string id)
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("A content id can't be null or empty.", nameof(id));
-            int count = Utf8.GetByteCount(id);
+            int count = StrictUtf8.Encoding.GetByteCount(id); // throws on a lone surrogate, so broken ids can't share a key
             Span<byte> bytes = count <= StackBytes ? stackalloc byte[StackBytes] : new byte[count];
-            bytes = bytes.Slice(0, Utf8.GetBytes(id, bytes));
+            bytes = bytes.Slice(0, StrictUtf8.Encoding.GetBytes(id, bytes));
             return new ContentKey(XxHash64.Compute(bytes));
         }
 

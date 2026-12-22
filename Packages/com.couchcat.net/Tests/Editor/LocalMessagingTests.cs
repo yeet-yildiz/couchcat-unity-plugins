@@ -1,6 +1,8 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using CouchCat.Core;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -426,6 +428,38 @@ namespace CouchCat.Net.Tests
         public void RoundTrip_IsOnInTheEditor()
         {
             Assert.IsTrue(world.Messaging.RoundTrip);
+        }
+
+        /// <summary>Notes the memory it is written to and read from.</summary>
+        private struct Spy : IMessage, INetSerializable
+        {
+            public static byte[] Written, Read;
+            public void Serialize(INetWriter writer)
+            {
+                writer.WriteInt(1);
+                Written = ((PooledByteBuffer)writer).Written.Array;
+            }
+            public void Deserialize(INetReader reader)
+            {
+                reader.ReadInt();
+                Read = ((PooledByteBuffer)reader).Written.Array;
+            }
+        }
+
+        [Test]
+        public void Dispose_GivesTheBuffersBackToThePool()
+        {
+            world.Messaging.SendToAll(new Spy());
+            Assert.AreNotSame(Spy.Written, Spy.Read);
+
+            world.Messaging.Dispose();
+
+            var first = ArrayPool<byte>.Shared.Rent(Spy.Read.Length); // the pool hands out the last ones returned
+            var second = ArrayPool<byte>.Shared.Rent(Spy.Written.Length);
+            ArrayPool<byte>.Shared.Return(second);
+            ArrayPool<byte>.Shared.Return(first);
+            Assert.AreSame(Spy.Read, first);
+            Assert.AreSame(Spy.Written, second);
         }
     }
 }

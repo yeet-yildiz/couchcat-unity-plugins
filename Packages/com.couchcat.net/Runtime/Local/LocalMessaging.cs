@@ -86,7 +86,12 @@ namespace CouchCat.Net.Local
             }
         }
 
-        public void Dispose() => session.Ended -= DropQueued;
+        public void Dispose()
+        {
+            session.Ended -= DropQueued;
+            writer.Dispose();
+            reader.Dispose();
+        }
 
         // ---- Intents ----
 

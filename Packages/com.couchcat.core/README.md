@@ -2,7 +2,7 @@
 
 Building blocks that every other CouchCat package may use. Core depends on Unity only, never on another package.
 
-Status: events, the re-entrancy guard and content keys. The byte codec, teardown and logging come next ([issue #11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11)).
+Status: events, the re-entrancy guard, content keys and the byte codec. Teardown, logging and snapshots come next ([issue #11](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/11)).
 
 ## What's inside (`CouchCat.Core`)
 
@@ -14,6 +14,9 @@ Status: events, the re-entrancy guard and content keys. The byte codec, teardown
 | `IContentResolver<T>` | Finds content by its key |
 | `IContentCatalogInfo` | Supplies the catalog hash, to compare content between machines or with a save |
 | `XxHash64` | The hash behind `ContentKey` |
+| `IByteWriter`, `IByteReader` | Write and read values as bytes. Net's `INetWriter` and `INetReader` extend them |
+| `PooledByteBuffer` | An in-memory writer and reader that reuses its memory |
+| `ByteReadException`, `ByteWriteException` | Bad data, and values that must not be written |
 
 The XML docs on each type are the exact contract.
 
@@ -45,10 +48,31 @@ private void OnValidate() => key = default;                                 // t
 - Send and save `ContentKey.Value`. The hash never changes: tests pin it to known values.
 - Whoever builds a catalog must report two ids that get the same key.
 
+## Bytes
+
+```csharp
+private readonly PooledByteBuffer buffer = new PooledByteBuffer();   // keep one, Dispose it at the end
+
+buffer.Reset();
+buffer.WriteString(playerName);
+buffer.WriteVector3(position);
+Store(buffer.Written);             // valid until the buffer is used again
+
+buffer.Load(data);                 // copies the data
+string name = buffer.ReadString(32);
+Vector3 at = buffer.ReadVector3();
+```
+
+- Read in the order you wrote. Nothing in the data says what type comes next.
+- Reads are safe on untrusted data: truncated, oversized or malformed data throws `ByteReadException`, and strings and byte arrays always have a limit.
+- NaN and infinity are refused in both directions. For "not set", write a flag.
+- The format never changes: a test pins the bytes of every type.
+- To throw your own exceptions, derive from `PooledByteBuffer` and override `CreateReadError` or `CreateWriteError`.
+
 ## Rules
 
-- **Main thread only:** `SafeEvent` and `ReentrancyGuard`. Neither is a lock. Content keys and hashing work on any thread.
-- **No allocations** in `Invoke`, `TryEnter`, comparing keys, or `FromId` for ids up to 256 UTF-8 bytes. Subscribing and unsubscribing allocate.
+- **Main thread only:** `SafeEvent` and `ReentrancyGuard`. Neither is a lock. Content keys and hashing work on any thread. A `PooledByteBuffer` works on any thread, but only one at a time.
+- **No allocations** in `Invoke`, `TryEnter`, comparing keys, or `FromId` for ids up to 256 UTF-8 bytes, and none in a `PooledByteBuffer` that has already grown to the size you need, except for the results of `ReadString` and `ReadBytes`. Subscribing and unsubscribing allocate.
 
 ## Install
 
