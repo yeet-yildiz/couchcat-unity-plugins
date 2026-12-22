@@ -2,7 +2,7 @@
 
 Shared, reusable systems for all CouchCat games. Every game imports these packages instead of rebuilding networking, players, split screen, input and interaction from scratch.
 
-Status: `com.couchcat.core` has events, content keys and the byte codec, with teardown, logging and snapshots still to come (issue #11). `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
+Status: `com.couchcat.core` is complete for now: events, content keys, the byte codec, teardown, logging and the snapshot interface. `com.couchcat.net` has its interfaces and the local (couch play) implementation. `com.couchcat.splitscreen` is a scaffold. The plan is tracked in issues #10 to #26.
 
 ---
 
@@ -30,7 +30,7 @@ Status: `com.couchcat.core` has events, content keys and the byte codec, with te
 ```
 couchcat-unity-plugins/
   Packages/
-    com.couchcat.core/          events, content keys, byte codec; every package may depend on it
+    com.couchcat.core/          events, content keys, byte codec, teardown, logging; every package may depend on it
     com.couchcat.net/           network-agnostic interfaces + local implementation; depends on core
     com.couchcat.splitscreen/   depends on net
     (next) com.couchcat.net.mirror
@@ -74,7 +74,7 @@ In Blackjack Mayhem, Mirror is copied into `Assets/Mirror` rather than installed
 
 ### 0. Core (`com.couchcat.core`)
 
-What the other packages share, so they don't each solve it again: events that survive a throwing subscriber, a re-entrancy guard, stable content keys, and a byte codec that net's serialization builds on. It depends on nothing but Unity. Details: [core README](Packages/com.couchcat.core/README.md).
+What the other packages share, so they don't each solve it again: events that survive a throwing subscriber, a re-entrancy guard, stable content keys, a byte codec that net's serialization builds on, session teardown, one log format, and the snapshot interface that saves will use. It depends on nothing but Unity. Details: [core README](Packages/com.couchcat.core/README.md).
 
 ### 1. Networking and players (`com.couchcat.net`)
 
