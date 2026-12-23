@@ -19,6 +19,8 @@ namespace CouchCat.Net.Local
     /// cleanup doesn't depend on who subscribed first, so a <see cref="Stopped"/> handler can start
     /// a new session ("Play again") without the old session's cleanup touching it.</para>
     /// <para>A subscriber that throws is logged, and the other subscribers still run.</para>
+    /// <para>While a session is active, core's <see cref="Log.Side"/> is <c>LOCAL</c>. It is set before
+    /// <see cref="Started"/> and reset before <see cref="Stopped"/>.</para>
     /// </remarks>
     public sealed class LocalSession : IGameSession
     {

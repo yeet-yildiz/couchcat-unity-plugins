@@ -15,7 +15,7 @@ All notable changes to this package. The whole repo is versioned and tagged toge
 - **Breaking:** `LocalSceneFlow` takes a `LocalSession` instead of any `IGameSession` (#14).
 - `LocalSceneFlow` doesn't raise `SceneLoaded` after `Dispose`, not even for a load that was in progress (#14).
 - An event subscriber that throws no longer stops the others in the registries, net variables and net lists. It is logged, as the other events already did (#14).
-- The local implementation's console messages use core's format, `[Net] LOCAL | message`, or `[Net] - | message` while no session runs. Exceptions, and messages that select an object when clicked, don't (#14).
+- The local implementation's console messages use core's format, `[Net] LOCAL | message`, or `[Net] - | message` while no session runs: `LocalSession` sets core's `Log.Side`. Exceptions, and messages that select an object when clicked, don't (#14).
 - `NetReadException` derives from `ByteReadException` and is no longer sealed (#11).
 
 ### Fixed

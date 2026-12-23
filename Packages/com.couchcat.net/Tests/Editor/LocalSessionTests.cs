@@ -156,6 +156,7 @@ namespace CouchCat.Net.Tests
             {
                 log.Clear();
                 session.StartLocal();
+                Assert.AreEqual(i + 1, session.Teardown.Generation);
                 session.Leave();
                 CollectionAssert.AreEqual(new[] { "started active=True", "ending active=True", "ended active=True", "stopped active=False" }, log);
             }
@@ -164,10 +165,12 @@ namespace CouchCat.Net.Tests
         [Test]
         public void TheLogNamesThisMachinesSide_OnlyWhileASessionRuns()
         {
-            string whenStopped = null;
+            string whenStarted = null, whenStopped = null;
+            session.Started += () => whenStarted = Log.Side;
             session.Stopped += () => whenStopped = Log.Side;
 
             session.StartLocal();
+            Assert.AreEqual("LOCAL", whenStarted);
             Assert.AreEqual("LOCAL", Log.Side);
             session.Leave();
 
