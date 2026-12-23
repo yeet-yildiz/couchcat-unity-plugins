@@ -26,6 +26,9 @@ namespace CouchCat.Net.Tests
             list.Cleared += () => log.Add("cleared");
         }
 
+        [TearDown]
+        public void TearDown() => session.Leave(); // also resets Log.Side, which is static
+
         [Test]
         public void Changes_RaiseEventsWithIndices()
         {

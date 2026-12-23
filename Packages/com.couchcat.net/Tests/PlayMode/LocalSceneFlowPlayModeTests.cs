@@ -83,7 +83,8 @@ namespace CouchCat.Net.Tests
         [UnityTest]
         public IEnumerator ANewSession_StartedByAStoppedHandler_GetsSceneLoaded_WhoeverSubscribedFirst()
         {
-            var session = new LocalSession();
+            flow.Dispose();
+            var session = world.Session;
             Action playAgain = null;
             playAgain = () =>
             {
@@ -94,7 +95,6 @@ namespace CouchCat.Net.Tests
             session.Stopped += playAgain; // before the scene flow exists
             flow = new LocalSceneFlow(session);
             flow.SceneLoaded += name => log.Add($"loaded {name}");
-            session.StartLocal();
 
             session.Leave();
             yield return new WaitUntil(() => !flow.IsLoading);
@@ -111,6 +111,22 @@ namespace CouchCat.Net.Tests
             yield return new WaitUntil(() => !flow.IsLoading);
 
             CollectionAssert.AreEqual(new[] { $"started {Scene}" }, log);
+        }
+
+        [UnityTest]
+        public IEnumerator AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            flow.SceneLoadStarted += _ => throw new InvalidOperationException("started failed");
+            flow.SceneLoadStarted += _ => log.Add("started later");
+            flow.SceneLoaded += _ => throw new InvalidOperationException("loaded failed");
+            flow.SceneLoaded += _ => log.Add("loaded later");
+
+            LogAssert.Expect(LogType.Exception, new Regex("started failed"));
+            flow.LoadScene(Scene);
+            LogAssert.Expect(LogType.Exception, new Regex("loaded failed"));
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"started {Scene}", "started later", $"loaded {Scene}", "loaded later" }, log);
         }
     }
 }

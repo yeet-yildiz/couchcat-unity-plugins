@@ -24,7 +24,11 @@ namespace CouchCat.Net.Tests
         }
 
         [TearDown]
-        public void TearDown() => flow.Dispose();
+        public void TearDown()
+        {
+            flow.Dispose();
+            session.Leave(); // also resets Log.Side, which is static
+        }
 
         [Test]
         public void LoadScene_IsAuthorityOnly()

@@ -1,6 +1,5 @@
 using System;
 using CouchCat.Core;
-using UnityEngine;
 
 namespace CouchCat.Net.Local
 {

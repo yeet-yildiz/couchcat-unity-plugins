@@ -82,7 +82,7 @@ namespace CouchCat.Net.Local
             sceneLoadStarted.Invoke(sceneName);
         }
 
-        /// <summary>A load in progress still finishes, but no longer raises <see cref="SceneLoaded"/>.</summary>
+        /// <summary>Stops raising <see cref="SceneLoaded"/>. A load in progress still finishes, without it.</summary>
         public void Dispose() => disposed = true;
     }
 }

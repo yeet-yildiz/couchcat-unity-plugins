@@ -19,6 +19,9 @@ namespace CouchCat.Net.Tests
             session.StartLocal();
         }
 
+        [TearDown]
+        public void TearDown() => session.Leave(); // also resets Log.Side, which is static
+
         [Test]
         public void Set_ChangesTheValue_AndRaisesChangedWithOldAndNew()
         {
