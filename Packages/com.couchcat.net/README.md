@@ -50,6 +50,7 @@ Wiring these together, and calling `Dispatch()` each frame, is up to the game fo
 - **Local players:** check `IReadOnlyLocalPlayerRegistry.IsLocal`, never `isLocalPlayer`.
 - **Read-only vs writable:** gameplay code gets the `IReadOnly...Registry` interfaces. Only implementations add and remove entries.
 - **Lifetime:** a player, local player or networked object reference is valid from its Added event to its Removed event. Implementations remove themselves before they are destroyed. To keep track for longer, store the id, not the reference.
+- **Throwing subscribers:** an event handler that throws is logged, and the other handlers still run. This holds for every event of the classes in this package.
 - **Late subscribers:** Added/Spawned/SceneLoaded events aren't replayed. Read the current list or `CurrentScene` when you start, then listen.
 - **Delivery:** intents and messages are reliable and in order. Handlers never run inside a Send call, so local play behaves like online. Messages aren't replayed to late joiners: use replicated state for that.
 - **Untrusted data:** `Deserialize` on the authority reads client data. Use the bounded `ReadString(max)` / `ReadBytes(max)` and validate in the handler. Malformed data throws `NetReadException`, which drops the message and disconnects the sender.

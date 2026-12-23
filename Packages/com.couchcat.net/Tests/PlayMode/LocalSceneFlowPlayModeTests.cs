@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -77,6 +78,39 @@ namespace CouchCat.Net.Tests
 
             CollectionAssert.AreEqual(new[] { $"started {Scene}" }, log);
             Assert.AreEqual(Scene, flow.CurrentScene);
+        }
+
+        [UnityTest]
+        public IEnumerator ANewSession_StartedByAStoppedHandler_GetsSceneLoaded_WhoeverSubscribedFirst()
+        {
+            var session = new LocalSession();
+            Action playAgain = null;
+            playAgain = () =>
+            {
+                session.Stopped -= playAgain;
+                session.StartLocal();
+                flow.LoadScene(Scene);
+            };
+            session.Stopped += playAgain; // before the scene flow exists
+            flow = new LocalSceneFlow(session);
+            flow.SceneLoaded += name => log.Add($"loaded {name}");
+            session.StartLocal();
+
+            session.Leave();
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"loaded {Scene}" }, log);
+        }
+
+        [UnityTest]
+        public IEnumerator DisposingWhileLoading_FinishesTheLoad_WithoutSceneLoaded()
+        {
+            flow.LoadScene(Scene);
+            flow.Dispose();
+
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"started {Scene}" }, log);
         }
     }
 }

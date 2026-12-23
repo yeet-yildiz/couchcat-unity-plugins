@@ -1,4 +1,5 @@
 using System;
+using CouchCat.Core;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -20,15 +21,16 @@ namespace CouchCat.Net.Local
     /// </remarks>
     public sealed class LocalSceneFlow : ISceneFlow, IDisposable
     {
-        private readonly IGameSession session;
+        private readonly LocalSession session;
+        private readonly SafeEvent<string> sceneLoadStarted = new SafeEvent<string>();
+        private readonly SafeEvent<string> sceneLoaded = new SafeEvent<string>();
         private AsyncOperation loading;
-        private int sessionsEnded;
+        private bool disposed;
 
-        public LocalSceneFlow(IGameSession session)
+        public LocalSceneFlow(LocalSession session)
         {
             this.session = session ?? throw new ArgumentNullException(nameof(session));
             CurrentScene = SceneManager.GetActiveScene().name;
-            session.Stopped += OnStopped;
         }
 
         public string CurrentScene { get; private set; }
@@ -36,52 +38,51 @@ namespace CouchCat.Net.Local
         /// <summary>True from <see cref="LoadScene"/> until the load completes.</summary>
         public bool IsLoading => loading != null;
 
-        public event Action<string> SceneLoadStarted;
-        public event Action<string> SceneLoaded;
+        public event Action<string> SceneLoadStarted { add => sceneLoadStarted.Add(value); remove => sceneLoadStarted.Remove(value); }
+        public event Action<string> SceneLoaded { add => sceneLoaded.Add(value); remove => sceneLoaded.Remove(value); }
 
         public void LoadScene(string sceneName)
         {
             if (!session.IsAuthority)
             {
-                Debug.LogError($"Didn't load scene {sceneName}: only the authority can change scenes.");
+                Log.Error(NetLog.Tag, $"Didn't load scene {sceneName}: only the authority can change scenes.");
                 return;
             }
             if (string.IsNullOrEmpty(sceneName))
             {
-                Debug.LogError("Didn't load a scene: no scene name was given.");
+                Log.Error(NetLog.Tag, "Didn't load a scene: no scene name was given.");
                 return;
             }
             if (loading != null)
             {
-                Debug.LogError($"Didn't load scene {sceneName}: {CurrentScene} is still loading.");
+                Log.Error(NetLog.Tag, $"Didn't load scene {sceneName}: {CurrentScene} is still loading.");
                 return;
             }
             if (!Application.CanStreamedLevelBeLoaded(sceneName))
             {
-                Debug.LogError($"Didn't load scene {sceneName}: it isn't in the build settings.");
+                Log.Error(NetLog.Tag, $"Didn't load scene {sceneName}: it isn't in the build settings.");
                 return;
             }
 
             var operation = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
             if (operation == null)
             {
-                Debug.LogError($"Didn't load scene {sceneName}: SceneManager refused to load it.");
+                Log.Error(NetLog.Tag, $"Didn't load scene {sceneName}: SceneManager refused to load it.");
                 return;
             }
 
-            int sessionAtStart = sessionsEnded;
+            var teardown = session.Teardown; // this session's: a new session has another one
             loading = operation;
             CurrentScene = sceneName;
             operation.completed += _ =>
             {
                 loading = null;
-                if (sessionsEnded == sessionAtStart) SafeEvents.Raise(SceneLoaded, sceneName);
+                if (!teardown.HasStarted && !disposed) sceneLoaded.Invoke(sceneName);
             };
-            SafeEvents.Raise(SceneLoadStarted, sceneName);
+            sceneLoadStarted.Invoke(sceneName);
         }
 
-        public void Dispose() => session.Stopped -= OnStopped;
-
-        private void OnStopped() => sessionsEnded++;
+        /// <summary>A load in progress still finishes, but no longer raises <see cref="SceneLoaded"/>.</summary>
+        public void Dispose() => disposed = true;
     }
 }

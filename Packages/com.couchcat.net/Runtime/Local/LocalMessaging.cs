@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CouchCat.Core;
 using UnityEngine;
 
 namespace CouchCat.Net.Local
@@ -37,8 +38,7 @@ namespace CouchCat.Net.Local
         private readonly Queue<Channel> order = new Queue<Channel>();
         private readonly NetBufferWriter writer = new NetBufferWriter();
         private readonly NetBufferReader reader = new NetBufferReader();
-        private int generation;
-        private bool dispatching;
+        private readonly ReentrancyGuard dispatching = new ReentrancyGuard();
 
         public LocalMessaging(LocalSession session, IReadOnlyPlayerRegistry players, IReadOnlyLocalPlayerRegistry localPlayers)
         {
@@ -68,21 +68,18 @@ namespace CouchCat.Net.Local
         /// </summary>
         public void Dispatch()
         {
-            if (dispatching)
+            if (!dispatching.TryEnter(out var scope))
             {
-                Debug.LogWarning($"{nameof(LocalMessaging)}.{nameof(Dispatch)} was called from a handler. Ignored: the dispatch in progress delivers everything queued before it.");
+                Log.Warning(NetLog.Tag, $"{nameof(LocalMessaging)}.{nameof(Dispatch)} was called from a handler. Ignored: the dispatch in progress delivers everything queued before it.");
                 return;
             }
-            dispatching = true;
-            try
+            using (scope)
             {
-                int startGeneration = generation;
-                for (int count = order.Count; count > 0 && order.Count > 0 && generation == startGeneration; count--)
+                // A handler may leave the session, which empties the queue, and start another. What is sent
+                // in the new session waits for the next call.
+                var teardown = session.Teardown;
+                for (int count = order.Count; count > 0 && order.Count > 0 && session.Teardown == teardown; count--)
                     order.Dequeue().DispatchNext(this);
-            }
-            finally
-            {
-                dispatching = false;
             }
         }
 
@@ -99,12 +96,12 @@ namespace CouchCat.Net.Local
         {
             if (from == null || !localPlayers.IsLocal(from))
             {
-                Debug.LogError($"Didn't send intent {typeof(T).Name}: the sender isn't a local player on this machine.");
+                Log.Error(NetLog.Tag, $"Didn't send intent {typeof(T).Name}: the sender isn't a local player on this machine.");
                 return;
             }
             if (!session.IsActive)
             {
-                Debug.LogError($"Didn't send intent {typeof(T).Name}: no session is running.");
+                Log.Error(NetLog.Tag, $"Didn't send intent {typeof(T).Name}: no session is running.");
                 return;
             }
             var copy = intent;
@@ -138,7 +135,7 @@ namespace CouchCat.Net.Local
             var handler = channel.Handler;
             if (handler == null)
             {
-                Debug.LogWarning($"Intent {typeof(T).Name} has no handler registered. Dropped.");
+                Log.Warning(NetLog.Tag, $"Intent {typeof(T).Name} has no handler registered. Dropped.");
                 return;
             }
             try
@@ -236,14 +233,14 @@ namespace CouchCat.Net.Local
         private bool CheckAuthority<T>(string method)
         {
             if (session.IsAuthority) return true;
-            Debug.LogError($"{method}<{typeof(T).Name}>: only the authority can send messages.");
+            Log.Error(NetLog.Tag, $"{method}<{typeof(T).Name}>: only the authority can send messages.");
             return false;
         }
 
         private bool CheckRegistered<T>(IGamePlayer player, string method, string role)
         {
             if (player != null && players.TryGet(player.Id, out var registered) && registered == player) return true;
-            Debug.LogError($"{method}<{typeof(T).Name}>: the {role} isn't a registered player.");
+            Log.Error(NetLog.Tag, $"{method}<{typeof(T).Name}>: the {role} isn't a registered player.");
             return false;
         }
 
@@ -258,12 +255,12 @@ namespace CouchCat.Net.Local
             }
             catch (NetWriteException e)
             {
-                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: {e.Message}");
+                Log.Error(NetLog.Tag, $"Didn't send {kind} {typeof(T).FullName}: {e.Message}");
                 return false;
             }
             catch (Exception e)
             {
-                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Serialize threw {e.GetType().Name}: {e.Message}");
+                Log.Error(NetLog.Tag, $"Didn't send {kind} {typeof(T).FullName}: Serialize threw {e.GetType().Name}: {e.Message}");
                 return false;
             }
 
@@ -277,12 +274,12 @@ namespace CouchCat.Net.Local
             }
             catch (NetReadException e)
             {
-                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Deserialize doesn't read back what Serialize wrote. {e.Message}");
+                Log.Error(NetLog.Tag, $"Didn't send {kind} {typeof(T).FullName}: Deserialize doesn't read back what Serialize wrote. {e.Message}");
                 return false;
             }
             catch (Exception e)
             {
-                Debug.LogError($"Didn't send {kind} {typeof(T).FullName}: Deserialize threw {e.GetType().Name}: {e.Message}");
+                Log.Error(NetLog.Tag, $"Didn't send {kind} {typeof(T).FullName}: Deserialize threw {e.GetType().Name}: {e.Message}");
                 return false;
             }
             value = copy;
@@ -291,7 +288,6 @@ namespace CouchCat.Net.Local
 
         private void DropQueued()
         {
-            generation++;
             order.Clear();
             foreach (var channel in intentChannels.Values) channel.Clear();
             foreach (var channel in messageChannels.Values) channel.Clear();

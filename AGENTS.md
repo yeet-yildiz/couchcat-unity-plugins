@@ -44,9 +44,9 @@ Tiers are declared in each `package.json` as `"couchcat": {"tier": N}`.
 
 ## Code
 
-- **C1.** One throwing subscriber must not stop the others. Raise events through core's `SafeEvent<T>`. Net still uses its own internal `SafeEvents` until [#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14). A bare `?.Invoke(` in `Runtime/` needs `// unguarded: <reason>`. Source: P1. *Checked by* `unguarded-invoke` (warns).
-- **C2.** Change state first, raise events last, and never make cleanup depend on subscriber order. Put a session's cleanup in core's `Teardown`. Net's `LocalSession` still uses its own events until [#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14). Source: P2, [core README](Packages/com.couchcat.core/README.md#teardown), [net README, Rules](Packages/com.couchcat.net/README.md#rules).
-- **C3.** Handlers never run inside `Send`, and re-entrant entry points are guarded with core's `ReentrancyGuard`. Net's `Dispatch` still uses its own flag until [#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14). Source: P3, [net README, Rules](Packages/com.couchcat.net/README.md#rules).
+- **C1.** One throwing subscriber must not stop the others. Raise events through core's `SafeEvent<T>`. A bare `?.Invoke(` in `Runtime/` needs `// unguarded: <reason>`. Source: P1, [core README](Packages/com.couchcat.core/README.md#events). *Checked by* `unguarded-invoke`.
+- **C2.** Change state first, raise events last, and never make cleanup depend on subscriber order. Put a session's cleanup in core's `Teardown`. Source: P2, [core README](Packages/com.couchcat.core/README.md#teardown), [net README, Rules](Packages/com.couchcat.net/README.md#rules).
+- **C3.** Handlers never run inside `Send`, and re-entrant entry points are guarded with core's `ReentrancyGuard`. Source: P3, [net README, Rules](Packages/com.couchcat.net/README.md#rules).
 - **C4.** Editor and development builds may add checks, never different behaviour. Source: [P4](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
 - **C5.** An editor check and the runtime share one predicate, for example `SpawnablePrefabs.FindProblems`. Source: [P6](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/10).
 - **C6.** No `Find*` lookups or singletons in `Runtime/`. Pass dependencies in; the composition root is **planned** ([#14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14)). A justified exception carries `// find: <reason>`. Source: P10. *Checked by* `find`.

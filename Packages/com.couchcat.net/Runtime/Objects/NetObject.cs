@@ -1,5 +1,5 @@
 using System;
-using CouchCat.Net.Local;
+using CouchCat.Core;
 using UnityEngine;
 
 namespace CouchCat.Net
@@ -27,6 +27,7 @@ namespace CouchCat.Net
     {
         private static bool quitting;
 
+        private readonly SafeEvent<INetObject> ownerChanged = new SafeEvent<INetObject>();
         private NetObjectId id;
         private PlayerId ownerId;
         private IReadOnlyPlayerRegistry players;
@@ -41,7 +42,7 @@ namespace CouchCat.Net
             ownerId.IsValid && players != null
             && players.TryGet(ownerId, out var owner) && localPlayers.IsLocal(owner);
 
-        public event Action<INetObject> OwnerChanged;
+        public event Action<INetObject> OwnerChanged { add => ownerChanged.Add(value); remove => ownerChanged.Remove(value); }
 
         /// <summary>
         /// Called by a spawner. <paramref name="onDestroyedWhileSpawned"/> runs if the object is
@@ -71,14 +72,14 @@ namespace CouchCat.Net
         {
             if (owner == ownerId) return;
             ownerId = owner;
-            SafeEvents.Raise<INetObject>(OwnerChanged, this);
+            ownerChanged.Invoke(this);
         }
 
         private void OnDestroy()
         {
             var callback = destroyedWhileSpawned;
             destroyedWhileSpawned = null;
-            if (!quitting) callback?.Invoke(this);
+            if (!quitting) callback?.Invoke(this); // unguarded: one internal callback, not an event
         }
 
         // Statics survive entering play mode when domain reload is off, so reset here.

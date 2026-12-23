@@ -2,7 +2,7 @@
 
 Building blocks that every other CouchCat package may use. Core depends on Unity only, never on another package.
 
-Status: complete for now. Net starts using these types in [issue #14](https://github.com/yeet-yildiz/couchcat-unity-plugins/issues/14); it already uses the byte codec.
+Status: complete for now.
 
 ## What's inside (`CouchCat.Core`)
 

@@ -485,10 +485,9 @@ class CodePatterns(RepoTest):
         self.assertOnly("unguarded-invoke", found)
         self.assertEqual(4, found[0].line)
 
-    def test_the_message_does_not_send_other_packages_to_the_internal_safeevents(self):
+    def test_the_message_says_how_to_fix_it(self):
         runtime_file(self, "beta", "Bad.cs", "class Bad { void F() { E?.Invoke(); } }\n")
         message = self.run_findings()[0].msg
-        self.assertNotIn("SafeEvents", message)
         self.assertIn("SafeEvent<T> from com.couchcat.core", message)
         self.assertIn("// unguarded:", message)
 

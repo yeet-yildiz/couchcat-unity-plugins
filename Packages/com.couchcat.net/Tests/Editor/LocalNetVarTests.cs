@@ -3,6 +3,8 @@ using CouchCat.Net.Local;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.TestTools.Constraints;
+using Is = UnityEngine.TestTools.Constraints.Is;
 
 namespace CouchCat.Net.Tests
 {
@@ -52,6 +54,32 @@ namespace CouchCat.Net.Tests
             netVar.Set(2);
 
             Assert.AreEqual(1, netVar.Value);
+        }
+
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var netVar = new LocalNetVar<int>(session, 1);
+            (int, int) change = default;
+            netVar.Changed += (_, __) => throw new System.InvalidOperationException("changed failed");
+            netVar.Changed += (o, n) => change = (o, n);
+
+            LogAssert.Expect(LogType.Exception, new Regex("changed failed"));
+            netVar.Set(2);
+
+            Assert.AreEqual((1, 2), change);
+        }
+
+        [Test]
+        public void Set_AllocatesNothing()
+        {
+            var netVar = new LocalNetVar<int>(session, 1);
+            int sum = 0;
+            netVar.Changed += (o, n) => sum += n;
+            netVar.Set(2); // the first call may compile code
+
+            Assert.That(() => netVar.Set(3), Is.Not.AllocatingGCMemory());
+            Assert.AreEqual(5, sum);
         }
     }
 }

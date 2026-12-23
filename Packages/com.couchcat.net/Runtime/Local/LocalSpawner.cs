@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CouchCat.Core;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -31,6 +32,8 @@ namespace CouchCat.Net.Local
         private readonly IReadOnlyPlayerRegistry players;
         private readonly IReadOnlyLocalPlayerRegistry localPlayers;
         private readonly Dictionary<GameObject, NetObject> spawned = new Dictionary<GameObject, NetObject>();
+        private readonly SafeEvent<GameObject> spawnedEvent = new SafeEvent<GameObject>();
+        private readonly SafeEvent<GameObject> despawned = new SafeEvent<GameObject>();
         private readonly Action<NetObject> onDestroyedWhileSpawned;
         private uint nextId = 1;
 
@@ -46,8 +49,8 @@ namespace CouchCat.Net.Local
             session.Ending += DespawnAll;
         }
 
-        public event Action<GameObject> Spawned;
-        public event Action<GameObject> Despawned;
+        public event Action<GameObject> Spawned { add => spawnedEvent.Add(value); remove => spawnedEvent.Remove(value); }
+        public event Action<GameObject> Despawned { add => despawned.Add(value); remove => despawned.Remove(value); }
 
         public GameObject Spawn(GameObject prefab, Vector3 position, Quaternion rotation,
                                 PlayerId owner = default, Action<GameObject> setup = null)
@@ -80,7 +83,7 @@ namespace CouchCat.Net.Local
             netObject.Bind(NextFreeId(), owner, players, localPlayers, onDestroyedWhileSpawned);
             spawned.Add(instance, netObject);
             objects.TryAdd(netObject);
-            SafeEvents.Raise(Spawned, instance);
+            spawnedEvent.Invoke(instance);
             return instance;
         }
 
@@ -88,12 +91,12 @@ namespace CouchCat.Net.Local
         {
             if (!session.IsAuthority)
             {
-                Debug.LogError($"Didn't despawn {Describe(instance)}: only the authority can despawn.");
+                Log.Error(NetLog.Tag, $"Didn't despawn {Describe(instance)}: only the authority can despawn.");
                 return;
             }
             if (instance == null || !spawned.TryGetValue(instance, out var netObject))
             {
-                Debug.LogError($"Didn't despawn {Describe(instance)}: it wasn't spawned by this spawner, or was already despawned.");
+                Log.Error(NetLog.Tag, $"Didn't despawn {Describe(instance)}: it wasn't spawned by this spawner, or was already despawned.");
                 return;
             }
             Release(instance, netObject);
@@ -106,7 +109,7 @@ namespace CouchCat.Net.Local
         {
             netObject.Unbind();
             spawned.Remove(instance);
-            SafeEvents.Raise(Despawned, instance);
+            despawned.Invoke(instance);
             objects.Remove(netObject);
         }
 
@@ -142,7 +145,7 @@ namespace CouchCat.Net.Local
 
         private static GameObject Reject(string reason)
         {
-            Debug.LogError($"Didn't spawn: {reason}");
+            Log.Error(NetLog.Tag, $"Didn't spawn: {reason}");
             return null;
         }
 

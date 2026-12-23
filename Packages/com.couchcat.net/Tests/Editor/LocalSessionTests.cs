@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using CouchCat.Core;
 using CouchCat.Net.Local;
 using NUnit.Framework;
 using UnityEngine;
@@ -131,6 +132,34 @@ namespace CouchCat.Net.Tests
 
             Assert.AreEqual(1, stopped);
             Assert.IsFalse(session.IsActive);
+        }
+
+        [Test]
+        public void Leave_RunsEndingThenEnded_WhileStillActive_WhoeverSubscribedFirst()
+        {
+            session.Ended += () => log.Add($"ended active={session.IsActive}");
+            session.Ending += () => log.Add($"ending active={session.IsActive}");
+
+            for (int i = 0; i < 2; i++) // each session has its own teardown
+            {
+                log.Clear();
+                session.StartLocal();
+                session.Leave();
+                CollectionAssert.AreEqual(new[] { "started active=True", "ending active=True", "ended active=True", "stopped active=False" }, log);
+            }
+        }
+
+        [Test]
+        public void TheLogNamesThisMachinesSide_OnlyWhileASessionRuns()
+        {
+            string whenStopped = null;
+            session.Stopped += () => whenStopped = Log.Side;
+
+            session.StartLocal();
+            Assert.AreEqual("LOCAL", Log.Side);
+            session.Leave();
+
+            Assert.AreEqual("-", whenStopped);
         }
     }
 }
