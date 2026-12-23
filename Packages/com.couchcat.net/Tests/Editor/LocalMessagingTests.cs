@@ -110,6 +110,28 @@ namespace CouchCat.Net.Tests
         }
 
         [Test]
+        public void ANewSessionStartedByAHandler_GetsItsMessagesInTheNextDispatch()
+        {
+            MessageHandler<Ping> restart = (in Ping m, IGamePlayer _) =>
+            {
+                log.Add($"got {m.Value}");
+                if (m.Value != 1) return;
+                world.Session.Leave();
+                world.Session.StartLocal();
+                world.Messaging.SendToAll(new Ping(3));
+            };
+            world.Messaging.Subscribe(restart);
+            world.Messaging.SendToAll(new Ping(1));
+            world.Messaging.SendToAll(new Ping(2)); // the old session's: dropped
+
+            world.Messaging.Dispatch();
+            CollectionAssert.AreEqual(new[] { "got 1" }, log);
+
+            world.Messaging.Dispatch();
+            CollectionAssert.AreEqual(new[] { "got 1", "got 3" }, log);
+        }
+
+        [Test]
         public void DispatchFromAHandler_IsIgnoredWithAWarning_AndTheOuterDispatchFinishes()
         {
             MessageHandler<Ping> flush = (in Ping m, IGamePlayer _) =>

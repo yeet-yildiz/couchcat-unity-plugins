@@ -1,5 +1,8 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace CouchCat.Net.Tests
 {
@@ -65,6 +68,25 @@ namespace CouchCat.Net.Tests
 
             CollectionAssert.AreEqual(new IGamePlayer[] { a, b }, (IEnumerable<IGamePlayer>)registry.Players);
             Assert.Throws<System.NotSupportedException>(() => ((IList<IGamePlayer>)registry.Players).Clear());
+        }
+
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var registry = new PlayerRegistry();
+            var player = new FakePlayer(1);
+            var log = new List<string>();
+            registry.PlayerAdded += _ => throw new System.InvalidOperationException("added failed");
+            registry.PlayerAdded += _ => log.Add("added");
+            registry.PlayerRemoved += _ => throw new System.InvalidOperationException("removed failed");
+            registry.PlayerRemoved += _ => log.Add("removed");
+
+            LogAssert.Expect(LogType.Exception, new Regex("added failed"));
+            Assert.IsTrue(registry.TryAdd(player));
+            LogAssert.Expect(LogType.Exception, new Regex("removed failed"));
+            Assert.IsTrue(registry.Remove(player));
+
+            CollectionAssert.AreEqual(new[] { "added", "removed" }, log);
         }
     }
 
@@ -150,6 +172,26 @@ namespace CouchCat.Net.Tests
             Assert.IsFalse(registry.IsLocal(null));
             Assert.IsFalse(registry.Remove(NewLocal(4)));
         }
+
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var registry = new LocalPlayerRegistry();
+            var player = NewLocal(1);
+            var log = new List<string>();
+            registry.LocalPlayerAdded += (_, __) => throw new System.InvalidOperationException("added failed");
+            registry.LocalPlayerAdded += (_, i) => log.Add($"added {i}");
+            registry.LocalPlayerRemoved += (_, __) => throw new System.InvalidOperationException("removed failed");
+            registry.LocalPlayerRemoved += (_, i) => log.Add($"removed {i}");
+
+            LogAssert.Expect(LogType.Exception, new Regex("added failed"));
+            Assert.IsTrue(registry.TryAdd(player, out int index));
+            Assert.AreEqual(0, index);
+            LogAssert.Expect(LogType.Exception, new Regex("removed failed"));
+            Assert.IsTrue(registry.Remove(player));
+
+            CollectionAssert.AreEqual(new[] { "added 0", "removed 0" }, log);
+        }
     }
 
     public class NetObjectRegistryTests
@@ -158,7 +200,7 @@ namespace CouchCat.Net.Tests
         {
             public Obj(uint id) => Id = new NetObjectId(id);
             public NetObjectId Id { get; }
-            public UnityEngine.GameObject GameObject => null;
+            public GameObject GameObject => null;
             public PlayerId OwnerId => PlayerId.None;
             public bool IsOwnedLocally => false;
             public event System.Action<INetObject> OwnerChanged { add { } remove { } }
@@ -183,6 +225,25 @@ namespace CouchCat.Net.Tests
 
             CollectionAssert.AreEqual(new[] { "added NetObject#7", "removed NetObject#7" }, log);
             Assert.AreEqual(0, registry.Objects.Count);
+        }
+
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var registry = new NetObjectRegistry();
+            var obj = new Obj(7);
+            var log = new List<string>();
+            registry.ObjectAdded += _ => throw new System.InvalidOperationException("added failed");
+            registry.ObjectAdded += _ => log.Add("added");
+            registry.ObjectRemoved += _ => throw new System.InvalidOperationException("removed failed");
+            registry.ObjectRemoved += _ => log.Add("removed");
+
+            LogAssert.Expect(LogType.Exception, new Regex("added failed"));
+            Assert.IsTrue(registry.TryAdd(obj));
+            LogAssert.Expect(LogType.Exception, new Regex("removed failed"));
+            Assert.IsTrue(registry.Remove(obj));
+
+            CollectionAssert.AreEqual(new[] { "added", "removed" }, log);
         }
     }
 }

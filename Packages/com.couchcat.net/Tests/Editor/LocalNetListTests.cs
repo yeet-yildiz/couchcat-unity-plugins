@@ -26,6 +26,9 @@ namespace CouchCat.Net.Tests
             list.Cleared += () => log.Add("cleared");
         }
 
+        [TearDown]
+        public void TearDown() => session.Leave(); // also resets Log.Side, which is static
+
         [Test]
         public void Changes_RaiseEventsWithIndices()
         {
@@ -70,6 +73,34 @@ namespace CouchCat.Net.Tests
             Assert.Throws<System.ArgumentOutOfRangeException>(() => list.RemoveAt(0));
             Assert.Throws<System.ArgumentOutOfRangeException>(() => list.Set(0, "x"));
             CollectionAssert.IsEmpty(log);
+        }
+
+        [Test]
+        public void AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var list = new LocalNetList<string>(session);
+            var log = new List<string>();
+            list.Added += (_, __) => throw new System.InvalidOperationException("added failed");
+            list.Added += (i, item) => log.Add($"added {i} {item}");
+            list.Replaced += (_, __, ___) => throw new System.InvalidOperationException("replaced failed");
+            list.Replaced += (i, old, item) => log.Add($"replaced {i} {old} {item}");
+            list.Removed += (_, __) => throw new System.InvalidOperationException("removed failed");
+            list.Removed += (i, item) => log.Add($"removed {i} {item}");
+            list.Cleared += () => throw new System.InvalidOperationException("cleared failed");
+            list.Cleared += () => log.Add("cleared");
+
+            LogAssert.Expect(LogType.Exception, new Regex("added failed"));
+            list.Add("a");
+            LogAssert.Expect(LogType.Exception, new Regex("added failed"));
+            list.Insert(0, "b");
+            LogAssert.Expect(LogType.Exception, new Regex("replaced failed"));
+            list.Set(1, "c");
+            LogAssert.Expect(LogType.Exception, new Regex("removed failed"));
+            list.RemoveAt(0);
+            LogAssert.Expect(LogType.Exception, new Regex("cleared failed"));
+            list.Clear();
+
+            CollectionAssert.AreEqual(new[] { "added 0 a", "added 0 b", "replaced 1 a c", "removed 0 b", "cleared" }, log);
         }
     }
 }

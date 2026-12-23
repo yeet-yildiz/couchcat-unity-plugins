@@ -58,7 +58,11 @@ namespace CouchCat.Net.Tests
             Players.Remove(player);
         }
 
-        public void Dispose() => Messaging.Dispose();
+        public void Dispose()
+        {
+            Session.Leave(); // also resets Log.Side, which is static
+            Messaging.Dispose();
+        }
     }
 
     internal struct Ping : IIntent, IMessage, INetSerializable

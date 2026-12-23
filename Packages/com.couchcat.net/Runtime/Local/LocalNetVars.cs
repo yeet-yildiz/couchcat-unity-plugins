@@ -1,7 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using UnityEngine;
+using CouchCat.Core;
 
 namespace CouchCat.Net.Local
 {
@@ -13,6 +13,7 @@ namespace CouchCat.Net.Local
     {
         private readonly IGameSession session;
         private readonly IEqualityComparer<T> comparer;
+        private readonly SafeEvent<T, T> changed = new SafeEvent<T, T>();
 
         /// <param name="comparer">Decides whether <see cref="Set"/> changes anything. Defaults to <see cref="EqualityComparer{T}.Default"/>.</param>
         public LocalNetVar(IGameSession session, T initialValue = default, IEqualityComparer<T> comparer = null)
@@ -24,19 +25,19 @@ namespace CouchCat.Net.Local
 
         public T Value { get; private set; }
 
-        public event Action<T, T> Changed;
+        public event Action<T, T> Changed { add => changed.Add(value); remove => changed.Remove(value); }
 
         public void Set(T value)
         {
             if (!session.IsAuthority)
             {
-                Debug.LogError($"{nameof(LocalNetVar<T>)}<{typeof(T).Name}>.Set: only the authority can change replicated state.");
+                Log.Error(NetLog.Tag, $"{nameof(LocalNetVar<T>)}<{typeof(T).Name}>.Set: only the authority can change replicated state.");
                 return;
             }
             if (comparer.Equals(Value, value)) return;
             var old = Value;
             Value = value;
-            Changed?.Invoke(old, value);
+            changed.Invoke(old, value);
         }
     }
 
@@ -49,6 +50,10 @@ namespace CouchCat.Net.Local
     {
         private readonly IGameSession session;
         private readonly List<T> items = new List<T>();
+        private readonly SafeEvent<int, T> added = new SafeEvent<int, T>();
+        private readonly SafeEvent<int, T> removed = new SafeEvent<int, T>();
+        private readonly SafeEvent<int, T, T> replaced = new SafeEvent<int, T, T>();
+        private readonly SafeEvent cleared = new SafeEvent();
 
         public LocalNetList(IGameSession session)
         {
@@ -58,23 +63,23 @@ namespace CouchCat.Net.Local
         public int Count => items.Count;
         public T this[int index] => items[index];
 
-        public event Action<int, T> Added;
-        public event Action<int, T> Removed;
-        public event Action<int, T, T> Replaced;
-        public event Action Cleared;
+        public event Action<int, T> Added { add => added.Add(value); remove => added.Remove(value); }
+        public event Action<int, T> Removed { add => removed.Add(value); remove => removed.Remove(value); }
+        public event Action<int, T, T> Replaced { add => replaced.Add(value); remove => replaced.Remove(value); }
+        public event Action Cleared { add => cleared.Add(value); remove => cleared.Remove(value); }
 
         public void Add(T item)
         {
             if (!CheckAuthority(nameof(Add))) return;
             items.Add(item);
-            Added?.Invoke(items.Count - 1, item);
+            added.Invoke(items.Count - 1, item);
         }
 
         public void Insert(int index, T item)
         {
             if (!CheckAuthority(nameof(Insert))) return;
             items.Insert(index, item);
-            Added?.Invoke(index, item);
+            added.Invoke(index, item);
         }
 
         public void RemoveAt(int index)
@@ -82,7 +87,7 @@ namespace CouchCat.Net.Local
             if (!CheckAuthority(nameof(RemoveAt))) return;
             var item = items[index];
             items.RemoveAt(index);
-            Removed?.Invoke(index, item);
+            removed.Invoke(index, item);
         }
 
         public void Set(int index, T item)
@@ -90,14 +95,14 @@ namespace CouchCat.Net.Local
             if (!CheckAuthority(nameof(Set))) return;
             var old = items[index];
             items[index] = item;
-            Replaced?.Invoke(index, old, item);
+            replaced.Invoke(index, old, item);
         }
 
         public void Clear()
         {
             if (!CheckAuthority(nameof(Clear))) return;
             items.Clear();
-            Cleared?.Invoke();
+            cleared.Invoke();
         }
 
         /// <summary>Doesn't allocate when used on this type directly. Through the interface, it boxes.</summary>
@@ -108,7 +113,7 @@ namespace CouchCat.Net.Local
         private bool CheckAuthority(string method)
         {
             if (session.IsAuthority) return true;
-            Debug.LogError($"{nameof(LocalNetList<T>)}<{typeof(T).Name}>.{method}: only the authority can change replicated state.");
+            Log.Error(NetLog.Tag, $"{nameof(LocalNetList<T>)}<{typeof(T).Name}>.{method}: only the authority can change replicated state.");
             return false;
         }
     }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using CouchCat.Core;
 
 namespace CouchCat.Net
 {
@@ -17,6 +18,8 @@ namespace CouchCat.Net
         private readonly ILocalPlayer[] byIndex = new ILocalPlayer[Max];
         private readonly List<ILocalPlayer> ordered = new List<ILocalPlayer>(Max);
         private readonly ReadOnlyCollection<ILocalPlayer> view;
+        private readonly SafeEvent<ILocalPlayer, int> localPlayerAdded = new SafeEvent<ILocalPlayer, int>();
+        private readonly SafeEvent<ILocalPlayer, int> localPlayerRemoved = new SafeEvent<ILocalPlayer, int>();
 
         public LocalPlayerRegistry() => view = ordered.AsReadOnly();
 
@@ -26,8 +29,8 @@ namespace CouchCat.Net
         /// <remarks>A live read-only view: it can't be cast back to a list and modified.</remarks>
         public IReadOnlyList<ILocalPlayer> LocalPlayers => view;
 
-        public event Action<ILocalPlayer, int> LocalPlayerAdded;
-        public event Action<ILocalPlayer, int> LocalPlayerRemoved;
+        public event Action<ILocalPlayer, int> LocalPlayerAdded { add => localPlayerAdded.Add(value); remove => localPlayerAdded.Remove(value); }
+        public event Action<ILocalPlayer, int> LocalPlayerRemoved { add => localPlayerRemoved.Add(value); remove => localPlayerRemoved.Remove(value); }
 
         /// <inheritdoc/>
         /// <remarks>
@@ -47,7 +50,7 @@ namespace CouchCat.Net
                 byIndex[i] = player;
                 ordered.Add(player);
                 localIndex = i;
-                LocalPlayerAdded?.Invoke(player, i);
+                localPlayerAdded.Invoke(player, i);
                 return true;
             }
             return false;
@@ -58,7 +61,7 @@ namespace CouchCat.Net
             if (!TryGetLocalIndex(player, out int index)) return false;
             byIndex[index] = null;
             ordered.Remove(player);
-            LocalPlayerRemoved?.Invoke(player, index);
+            localPlayerRemoved.Invoke(player, index);
             return true;
         }
 

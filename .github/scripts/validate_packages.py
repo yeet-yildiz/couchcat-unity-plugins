@@ -577,14 +577,10 @@ def check_code_patterns(ctx: Context, index: Index) -> None:
             if unity_ignores(cs, pkg.dir):
                 continue
             text = cs.read_text(encoding="utf-8-sig")
-            if pkg.name == "com.couchcat.net":
-                advice = "Raise the event through SafeEvents, or explain with `// unguarded: <reason>`."
-            else:  # SafeEvents is internal to net
-                advice = ("Raise the event through SafeEvent<T> from com.couchcat.core, "
-                          "or explain with `// unguarded: <reason>`.")
             for line, _ in scan(text, UNGUARDED_INVOKE, "unguarded"):
                 ctx.add("unguarded-invoke", cs,
-                        "`?.Invoke(` lets one throwing subscriber stop the others. " + advice, line)
+                        "`?.Invoke(` lets one throwing subscriber stop the others. Raise the event through "
+                        "SafeEvent<T> from com.couchcat.core, or explain with `// unguarded: <reason>`.", line)
             for line, hit in scan(text, FIND, "find"):
                 ctx.add("find", cs, f"`{hit}` looks things up by search. Pass the dependency in, "
                         "or explain with `// find: <reason>`.", line)

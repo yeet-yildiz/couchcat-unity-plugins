@@ -5,7 +5,7 @@
     "R3-asmdef-deps": "fail",
     "R4-third-party": "fail",
     "internals-visible-to": "fail",
-    "unguarded-invoke": "warn",
+    "unguarded-invoke": "fail",
     "determinism": "fail",
     "find": "fail",
     "playmode-tests": "fail",

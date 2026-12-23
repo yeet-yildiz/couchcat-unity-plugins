@@ -303,5 +303,19 @@ namespace CouchCat.Net.Tests
 
             Assert.IsTrue(resolved);
         }
+
+        [Test]
+        public void OwnerChanged_AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            var netObject = spawner.Spawn(prefab, Vector3.zero, Quaternion.identity).GetComponent<NetObject>();
+            var owner = PlayerId.None;
+            netObject.OwnerChanged += _ => throw new System.InvalidOperationException("owner failed");
+            netObject.OwnerChanged += o => owner = o.OwnerId;
+
+            LogAssert.Expect(LogType.Exception, new Regex("owner failed"));
+            netObject.SetOwner(world.Player(1).Id);
+
+            Assert.AreEqual(world.Player(1).Id, owner);
+        }
     }
 }

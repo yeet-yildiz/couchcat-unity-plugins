@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using CouchCat.Core;
 using CouchCat.Net.Local;
 using NUnit.Framework;
 using UnityEngine;
@@ -21,6 +22,9 @@ namespace CouchCat.Net.Tests
             session.Stopped += () => log.Add($"stopped active={session.IsActive}");
             session.Disconnected += reason => log.Add("disconnected");
         }
+
+        [TearDown]
+        public void TearDown() => session.Leave(); // also resets Log.Side, which is static
 
         [Test]
         public void BeforeStarting_NothingIsActive()
@@ -93,6 +97,8 @@ namespace CouchCat.Net.Tests
             session.Stopped += () => throw new System.InvalidOperationException("stopped failed");
             session.Started += () => log.Add("started later");
             session.Stopped += () => log.Add("stopped later");
+            session.Disconnected += _ => throw new System.InvalidOperationException("disconnected failed");
+            session.Disconnected += _ => log.Add("disconnected later");
 
             LogAssert.Expect(LogType.Exception, new Regex("started failed"));
             session.StartLocal();
@@ -100,6 +106,13 @@ namespace CouchCat.Net.Tests
             session.Leave();
 
             CollectionAssert.AreEqual(new[] { "started active=True", "started later", "stopped active=False", "stopped later" }, log);
+
+            log.Clear();
+            LogAssert.Expect(LogType.Exception, new Regex("disconnected failed"));
+            LogAssert.Expect(LogType.Exception, new Regex("stopped failed"));
+            session.Host();
+
+            CollectionAssert.AreEqual(new[] { "disconnected", "disconnected later", "stopped active=False", "stopped later" }, log);
         }
 
         [Test]
@@ -131,6 +144,49 @@ namespace CouchCat.Net.Tests
 
             Assert.AreEqual(1, stopped);
             Assert.IsFalse(session.IsActive);
+        }
+
+        [Test]
+        public void Leave_RunsEndingThenEnded_WhileStillActive_WhoeverSubscribedFirst()
+        {
+            session.Ended += () => log.Add($"ended active={session.IsActive}");
+            session.Ending += () => log.Add($"ending active={session.IsActive}");
+
+            for (int i = 0; i < 2; i++) // each session has its own teardown
+            {
+                log.Clear();
+                session.StartLocal();
+                Assert.AreEqual(i + 1, session.Teardown.Generation);
+                session.Leave();
+                CollectionAssert.AreEqual(new[] { "started active=True", "ending active=True", "ended active=True", "stopped active=False" }, log);
+            }
+        }
+
+        [Test]
+        public void TheLogNamesThisMachinesSide_OnlyWhileASessionRuns()
+        {
+            string whenStarted = null, whenStopped = null;
+            session.Started += () => whenStarted = Log.Side;
+            session.Stopped += () => whenStopped = Log.Side;
+
+            session.StartLocal();
+            Assert.AreEqual("LOCAL", whenStarted);
+            Assert.AreEqual("LOCAL", Log.Side);
+            session.Leave();
+
+            Assert.AreEqual("-", whenStopped);
+        }
+
+        [Test]
+        public void Messages_CarryTheTagAndTheSide()
+        {
+            var netVar = new LocalNetVar<int>(session);
+            LogAssert.Expect(LogType.Error, new Regex(@"^\[Net\] - \| LocalNetVar<Int32>\.Set: only the authority"));
+            netVar.Set(1);
+
+            session.StartLocal();
+            LogAssert.Expect(LogType.Error, new Regex(@"^\[Net\] LOCAL \| LocalSession\.StartLocal: a session is already running"));
+            session.StartLocal();
         }
     }
 }

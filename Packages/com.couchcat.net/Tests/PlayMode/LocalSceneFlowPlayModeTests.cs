@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -77,6 +78,55 @@ namespace CouchCat.Net.Tests
 
             CollectionAssert.AreEqual(new[] { $"started {Scene}" }, log);
             Assert.AreEqual(Scene, flow.CurrentScene);
+        }
+
+        [UnityTest]
+        public IEnumerator ANewSession_StartedByAStoppedHandler_GetsSceneLoaded_WhoeverSubscribedFirst()
+        {
+            flow.Dispose();
+            var session = world.Session;
+            Action playAgain = null;
+            playAgain = () =>
+            {
+                session.Stopped -= playAgain;
+                session.StartLocal();
+                flow.LoadScene(Scene);
+            };
+            session.Stopped += playAgain; // before the scene flow exists
+            flow = new LocalSceneFlow(session);
+            flow.SceneLoaded += name => log.Add($"loaded {name}");
+
+            session.Leave();
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"loaded {Scene}" }, log);
+        }
+
+        [UnityTest]
+        public IEnumerator DisposingWhileLoading_FinishesTheLoad_WithoutSceneLoaded()
+        {
+            flow.LoadScene(Scene);
+            flow.Dispose();
+
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"started {Scene}" }, log);
+        }
+
+        [UnityTest]
+        public IEnumerator AThrowingSubscriber_IsLogged_AndTheOthersStillRun()
+        {
+            flow.SceneLoadStarted += _ => throw new InvalidOperationException("started failed");
+            flow.SceneLoadStarted += _ => log.Add("started later");
+            flow.SceneLoaded += _ => throw new InvalidOperationException("loaded failed");
+            flow.SceneLoaded += _ => log.Add("loaded later");
+
+            LogAssert.Expect(LogType.Exception, new Regex("started failed"));
+            flow.LoadScene(Scene);
+            LogAssert.Expect(LogType.Exception, new Regex("loaded failed"));
+            yield return new WaitUntil(() => !flow.IsLoading);
+
+            CollectionAssert.AreEqual(new[] { $"started {Scene}", "started later", $"loaded {Scene}", "loaded later" }, log);
         }
     }
 }

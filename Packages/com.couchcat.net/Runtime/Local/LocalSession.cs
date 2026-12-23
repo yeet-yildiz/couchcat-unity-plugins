@@ -1,5 +1,5 @@
 using System;
-using UnityEngine;
+using CouchCat.Core;
 
 namespace CouchCat.Net.Local
 {
@@ -19,40 +19,58 @@ namespace CouchCat.Net.Local
     /// cleanup doesn't depend on who subscribed first, so a <see cref="Stopped"/> handler can start
     /// a new session ("Play again") without the old session's cleanup touching it.</para>
     /// <para>A subscriber that throws is logged, and the other subscribers still run.</para>
+    /// <para>While a session is active, core's <see cref="Log.Side"/> is <c>LOCAL</c>. It is set before
+    /// <see cref="Started"/> and reset before <see cref="Stopped"/>.</para>
     /// </remarks>
     public sealed class LocalSession : IGameSession
     {
         /// <summary>The <see cref="Disconnected"/> reason for <see cref="Host"/> and <see cref="Join"/>.</summary>
         public const string NoNetworkReason = "Online play isn't available: this is the local (couch play) implementation.";
 
+        private const string LogSide = "LOCAL";
+
+        private readonly SafeEvent started = new SafeEvent();
+        private readonly SafeEvent stopped = new SafeEvent();
+        private readonly SafeEvent<string> disconnected = new SafeEvent<string>();
+        private readonly SafeEvent ending = new SafeEvent();
+        private readonly SafeEvent ended = new SafeEvent();
+        private int generation;
+
         public bool IsActive { get; private set; }
         public bool IsAuthority => IsActive;
         public bool IsNetworked => false;
 
-        public event Action Started;
-        public event Action Stopped;
-        public event Action<string> Disconnected;
+        public event Action Started { add => started.Add(value); remove => started.Remove(value); }
+        public event Action Stopped { add => stopped.Add(value); remove => stopped.Remove(value); }
+        public event Action<string> Disconnected { add => disconnected.Add(value); remove => disconnected.Remove(value); }
 
         /// <summary>
-        /// True while <see cref="Ending"/> runs. The session is still active, but nothing new may be
-        /// spawned into it.
+        /// The cleanup of the current session, or of the last one while none is active. Null before the
+        /// first. Every session has its own, so work that outlives its session can tell by it.
         /// </summary>
-        internal bool IsEnding { get; private set; }
+        internal Teardown Teardown { get; private set; }
 
-        /// <summary>Raised by <see cref="Leave"/> while still the authority. The spawner despawns everything here.</summary>
-        internal event Action Ending;
+        /// <summary>True while <see cref="Teardown"/> runs. The session is still active, but nothing new may be spawned into it.</summary>
+        internal bool IsEnding => IsActive && Teardown.HasStarted;
+
+        /// <summary>A step of every session's <see cref="Teardown"/>. The spawner despawns everything here.</summary>
+        internal event Action Ending { add => ending.Add(value); remove => ending.Remove(value); }
 
         /// <summary>
-        /// Raised by <see cref="Leave"/> after <see cref="IsActive"/> turned false and before
-        /// <see cref="Stopped"/>. Messaging drops its queue here.
+        /// The last step of every session's <see cref="Teardown"/>, after <see cref="Ending"/>, whose
+        /// handlers can still send. Messaging drops its queue here.
         /// </summary>
-        internal event Action Ended;
+        internal event Action Ended { add => ended.Add(value); remove => ended.Remove(value); }
 
         public void StartLocal()
         {
             if (RejectIfRunning(nameof(StartLocal))) return;
             IsActive = true;
-            SafeEvents.Raise(Started);
+            Log.Side = LogSide;
+            Teardown = new Teardown(++generation);
+            Teardown.Add(RunOn.Always, ended.Invoke); // steps run in reverse order: added first, so it runs last
+            Teardown.Add(RunOn.Always, ending.Invoke);
+            started.Invoke();
         }
 
         public void Host()
@@ -70,25 +88,23 @@ namespace CouchCat.Net.Local
         public void Leave()
         {
             if (!IsActive || IsEnding) return;
-            IsEnding = true;
-            SafeEvents.Raise(Ending);
-            IsEnding = false;
+            Teardown.Run(TeardownReason.Ended);
             IsActive = false;
-            SafeEvents.Raise(Ended);
-            SafeEvents.Raise(Stopped);
+            Log.Side = null;
+            stopped.Invoke();
         }
 
         private bool RejectIfRunning(string method)
         {
             if (!IsActive) return false;
-            Debug.LogError($"{nameof(LocalSession)}.{method}: a session is already running. Call Leave() first.");
+            Log.Error(NetLog.Tag, $"{nameof(LocalSession)}.{method}: a session is already running. Call Leave() first.");
             return true;
         }
 
         private void FailToStart()
         {
-            SafeEvents.Raise(Disconnected, NoNetworkReason);
-            SafeEvents.Raise(Stopped);
+            disconnected.Invoke(NoNetworkReason);
+            stopped.Invoke();
         }
     }
 }
